@@ -1,0 +1,63 @@
+{
+  "shape": [
+    174,
+    34
+  ],
+  "columnas": [
+    "parte",
+    "tipo_f11",
+    "tipo_fsala",
+    "tipo_entreno",
+    "dist_total_1",
+    "correr_alta_vel_1",
+    "dist_alta_int_1",
+    "dist_por_min_1",
+    "segmento_1",
+    "dist_total_2",
+    "correr_alta_vel_2",
+    "dist_alta_int_2",
+    "dist_por_min_2",
+    "segmento_2",
+    "dist_total_3",
+    "correr_alta_vel_3",
+    "dist_alta_int_3",
+    "dist_por_min_3",
+    "segmento_3",
+    "subsegmento",
+    "tiempo_restante",
+    "impactos",
+    "velocidad_max",
+    "num_sprints",
+    "dist_sprint",
+    "aceleraciones",
+    "desaceleraciones",
+    "calorias",
+    "hsr_por_min",
+    "hid_por_min",
+    "dist_sprint_por_min",
+    "step_balance_l",
+    "step_balance_r",
+    "dsl"
+  ],
+  "nulos_totales": 0,
+  "target": "dsl",
+  "target_stats": {
+    "min": 70.0,
+    "max": 575.0,
+    "mean": 250.77586206896552,
+    "std": 124.10736212275069,
+    "p33": 184.0,
+    "p66": 258.0
+  },
+  "top_correlaciones": {
+    "tipo_f11": 0.8487977109947868,
+    "calorias": 0.8174128306806234,
+    "hsr_por_min": 0.7831572437025517,
+    "dist_sprint_por_min": 0.7731493374426521,
+    "num_sprints": 0.7700188557743504
+  },
+  "outliers_iqr": 4,
+  "columnas_temporales_encontradas": [
+    "tiempo_restante"
+  ]
+}

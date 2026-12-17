@@ -1,0 +1,88 @@
+{
+  "dataset": "University Football Injury Prediction Dataset",
+  "target": "Injury_Next_Season",
+  "run_id": "cc78dcccd51b4d54813c183fe2fc7180",
+  "accuracy_train": 1.0,
+  "accuracy_test": 0.9625,
+  "precision": 1.0,
+  "recall": 0.925,
+  "f1_score": 0.961,
+  "auc_roc": 0.993,
+  "reporte_clasificacion": {
+    "No lesion": {
+      "precision": 0.9302,
+      "recall": 1.0,
+      "f1-score": 0.9639,
+      "support": 80.0
+    },
+    "Lesion": {
+      "precision": 1.0,
+      "recall": 0.925,
+      "f1-score": 0.961,
+      "support": 80.0
+    },
+    "accuracy": 0.9625,
+    "macro avg": {
+      "precision": 0.9651,
+      "recall": 0.9625,
+      "f1-score": 0.9624,
+      "support": 160.0
+    },
+    "weighted avg": {
+      "precision": 0.9651,
+      "recall": 0.9625,
+      "f1-score": 0.9624,
+      "support": 160.0
+    }
+  },
+  "importancia_features": {
+    "num__Age": 0.009220605712542174,
+    "num__Height_cm": 0.01395927875821957,
+    "num__Weight_kg": 0.01361670490696817,
+    "num__Training_Hours_Per_Week": 0.018323597133207747,
+    "num__Matches_Played_Past_Season": 0.015926077674899796,
+    "num__Previous_Injury_Count": 0.03154630894791393,
+    "num__Knee_Strength_Score": 0.07482324787890798,
+    "num__Hamstring_Flexibility": 0.08596978198113905,
+    "num__Reaction_Time_ms": 0.1100948340669621,
+    "num__Balance_Test_Score": 0.11824938580942458,
+    "num__Sprint_Speed_10m_s": 0.08658786101090378,
+    "num__Agility_Score": 0.05309538232293733,
+    "num__Sleep_Hours_Per_Night": 0.10964821400474475,
+    "num__Stress_Level_Score": 0.15246910279090556,
+    "num__Nutrition_Quality_Score": 0.0707897527436911,
+    "num__Warmup_Routine_Adherence": 0.009649700842972606,
+    "num__BMI": 0.016534994004178613,
+    "cat__Position_Defender": 0.002386733354571323,
+    "cat__Position_Forward": 0.002164276986101008,
+    "cat__Position_Goalkeeper": 0.0016791094036101668,
+    "cat__Position_Midfielder": 0.0032650496651986534
+  },
+  "total_registros": 800,
+  "features_numericas": [
+    "Age",
+    "Height_cm",
+    "Weight_kg",
+    "Training_Hours_Per_Week",
+    "Matches_Played_Past_Season",
+    "Previous_Injury_Count",
+    "Knee_Strength_Score",
+    "Hamstring_Flexibility",
+    "Reaction_Time_ms",
+    "Balance_Test_Score",
+    "Sprint_Speed_10m_s",
+    "Agility_Score",
+    "Sleep_Hours_Per_Night",
+    "Stress_Level_Score",
+    "Nutrition_Quality_Score",
+    "Warmup_Routine_Adherence",
+    "BMI"
+  ],
+  "features_categoricas": [
+    "Position"
+  ],
+  "dataset_hash": "73b692b2a4df5f544383929a09f4502663fe34a5a5e40aee9289e11f72840859",
+  "dataset_path": "ml/datasets/university_football_injury_prediction_data.csv",
+  "algoritmo": "RandomForestClassifier",
+  "semilla": 42
+}
