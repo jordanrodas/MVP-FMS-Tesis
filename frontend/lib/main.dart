@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'screens/login_screen.dart';
 import 'screens/admin_dashboard_screen.dart';
-import 'screens/profesor_dashboard_screen.dart';
 import 'screens/jugador_dashboard_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/profesor_dashboard_screen.dart';
+import 'theme/app_theme.dart';
 
 void main() {
   runApp(const FatigueApp());
@@ -15,10 +16,8 @@ class FatigueApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'FatigueMetricSoccer (FMS)',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.darkTheme,
       initialRoute: '/login',
       routes: {
         '/login': (_) => const LoginScreen(),

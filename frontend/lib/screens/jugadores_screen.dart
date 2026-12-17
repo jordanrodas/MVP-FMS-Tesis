@@ -1,23 +1,49 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../widgets/fatigue_indicator.dart';
+import '../widgets/fms_app_bar.dart';
+import '../widgets/player_card.dart';
+import '../widgets/responsive_layout.dart';
+import '../widgets/state_views.dart';
+import 'jugador_detalle_screen.dart';
 import 'jugador_form_screen.dart';
 
 class JugadoresScreen extends StatefulWidget {
-  const JugadoresScreen({super.key});
+  const JugadoresScreen({
+    super.key,
+    this.embedded = false,
+    this.onSelectJugador,
+    this.selectedJugadorId,
+  });
+
+  final bool embedded;
+  final ValueChanged<Map<String, dynamic>>? onSelectJugador;
+  final int? selectedJugadorId;
 
   @override
   State<JugadoresScreen> createState() => _JugadoresScreenState();
 }
 
 class _JugadoresScreenState extends State<JugadoresScreen> {
-  List<dynamic> _jugadores = [];
+  final _searchCtrl = TextEditingController();
+  List<Map<String, dynamic>> _jugadores = [];
+  Map<int, FatigueLevel> _ultimosNiveles = {};
   bool _loading = true;
   String? _error;
+  String _filtroEstado = 'todos';
 
   @override
   void initState() {
     super.initState();
     _cargarJugadores();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _cargarJugadores() async {
@@ -26,16 +52,40 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
       _error = null;
     });
     try {
-      _jugadores = await ApiService.listarJugadores();
+      final raw = await ApiService.listarJugadores();
+      final jugadores = raw.cast<Map<String, dynamic>>();
+
+      // Intenta enriquecer la tarjeta con el último nivel conocido sin bloquear
+      // la vista si el historial no estuviera disponible.
+      final niveles = <int, FatigueLevel>{};
+      try {
+        final historial = await ApiService.obtenerHistorialFatiga();
+        for (final item in historial) {
+          final jid = item['jugador_id'];
+          if (jid is int && !niveles.containsKey(jid)) {
+            niveles[jid] = FatigueLevel.fromRaw(item['nivel_fatiga']);
+          }
+        }
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() {
+        _jugadores = jugadores;
+        _ultimosNiveles = niveles;
+        _loading = false;
+      });
     } catch (e) {
-      _error = e.toString().replaceFirst('Exception: ', '');
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
     }
-    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _toggleEstado(Map<String, dynamic> jugador) async {
     final id = jugador['id'] as int;
-    final activo = jugador['activo'] == 1;
+    final activo = jugador['activo'] == 1 || jugador['activo'] == true;
     try {
       await ApiService.cambiarEstadoJugador(id: id, activo: !activo);
       _cargarJugadores();
@@ -69,132 +119,189 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
     if (result == true) _cargarJugadores();
   }
 
+  Future<void> _abrirDetalle(Map<String, dynamic> jugador) async {
+    if (widget.onSelectJugador != null) {
+      widget.onSelectJugador!(jugador);
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => JugadorDetalleScreen(
+          jugadorId: jugador['id'] as int,
+          initialJugador: jugador,
+          onJugadorChanged: _cargarJugadores,
+        ),
+      ),
+    );
+    _cargarJugadores();
+  }
+
+  List<Map<String, dynamic>> get _filtrados {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return _jugadores.where((j) {
+      final activo = j['activo'] == 1 || j['activo'] == true;
+      if (_filtroEstado == 'activos' && !activo) return false;
+      if (_filtroEstado == 'inactivos' && activo) return false;
+      if (q.isEmpty) return true;
+      final nombre = (j['nombre']?.toString() ?? '').toLowerCase();
+      final pos = (j['posicion']?.toString() ?? '').toLowerCase();
+      return nombre.contains(q) || pos.contains(q);
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final body = _buildBody(context);
+    if (widget.embedded) return body;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Jugadores deportivos'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-      ),
-      floatingActionButton: FloatingActionButton(
+      appBar: const FmsAppBar(title: 'Mis jugadores'),
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: _navegarACrear,
-        child: const Icon(Icons.person_add),
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: const Text('Nuevo jugador'),
       ),
-      body: _buildBody(),
+      body: body,
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const FmsLoadingView(message: 'Cargando plantilla...');
     }
     if (_error != null) {
-      return Center(
-        child: Text(_error!, style: const TextStyle(color: Colors.red)),
-      );
+      return FmsErrorView(message: _error!, onRetry: _cargarJugadores);
     }
-    if (_jugadores.isEmpty) {
-      return const Center(
-        child: Text(
-          'No hay jugadores registrados',
-          style: TextStyle(color: Colors.grey, fontSize: 16),
-        ),
-      );
-    }
+
+    final filtrados = _filtrados;
+
     return RefreshIndicator(
       onRefresh: _cargarJugadores,
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        itemCount: _jugadores.length,
-        itemBuilder: (context, index) {
-          return _buildCard(_jugadores[index] as Map<String, dynamic>);
-        },
-      ),
-    );
-  }
-
-  Widget _buildCard(Map<String, dynamic> j) {
-    final id = j['id'] as int;
-    final nombre = j['nombre'] as String? ?? '';
-    final edad = j['edad'] as int?;
-    final posicion = j['posicion'] as String?;
-    final peso = j['peso'];
-    final talla = j['talla'];
-    final activo = j['activo'] == 1;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+      color: AppColors.primaryLime,
+      child: ResponsiveContentContainer(
+        maxWidth: 900,
+        padding: EdgeInsets.zero,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  activo ? Icons.check_circle : Icons.cancel,
-                  color: activo ? Colors.green : Colors.red,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    nombre,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.md,
+                AppSpacing.xs,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText: 'Buscar por nombre o posición...',
+                            prefixIcon: const Icon(Icons.search_rounded),
+                            suffixIcon: _searchCtrl.text.isNotEmpty
+                                ? IconButton(
+                                    tooltip: 'Limpiar búsqueda',
+                                    icon: const Icon(Icons.close_rounded),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() {});
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                      if (widget.embedded) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        SizedBox(
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            onPressed: _navegarACrear,
+                            icon: const Icon(Icons.person_add_alt_1_rounded),
+                            label: const Text('Nuevo'),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final entry in const {
+                          'todos': 'Todos',
+                          'activos': 'Activos',
+                          'inactivos': 'Inactivos',
+                        }.entries)
+                          Padding(
+                            padding: const EdgeInsets.only(right: AppSpacing.xs),
+                            child: ChoiceChip(
+                              label: Text(entry.value),
+                              selected: _filtroEstado == entry.key,
+                              onSelected: (_) {
+                                setState(() => _filtroEstado = entry.key);
+                              },
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'ID: $id',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            if (edad != null) ...[
-              const SizedBox(height: 2),
-              Text('Edad: $edad años', style: const TextStyle(fontSize: 14)),
-            ],
-            if (posicion != null && posicion.isNotEmpty) ...[
-              const SizedBox(height: 2),
-              Text('Posición: $posicion', style: const TextStyle(fontSize: 14)),
-            ],
-            if (peso != null) ...[
-              const SizedBox(height: 2),
-              Text('Peso: $peso kg', style: const TextStyle(fontSize: 14)),
-            ],
-            if (talla != null) ...[
-              const SizedBox(height: 2),
-              Text('Talla: $talla m', style: const TextStyle(fontSize: 14)),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                SizedBox(
-                  height: 32,
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.edit, size: 16),
-                    label: const Text('Editar', style: TextStyle(fontSize: 12)),
-                    onPressed: () => _navegarAEditar(j),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  height: 32,
-                  child: OutlinedButton.icon(
-                    icon: Icon(
-                      activo ? Icons.block : Icons.check,
-                      size: 16,
-                    ),
-                    label: Text(
-                      activo ? 'Desactivar' : 'Activar',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    onPressed: () => _toggleEstado(j),
-                  ),
-                ),
-              ],
+            Expanded(
+              child: _jugadores.isEmpty
+                  ? FmsEmptyView(
+                      icon: Icons.groups_outlined,
+                      title: 'No hay jugadores registrados',
+                      description:
+                          'Registra el primer futbolista para comenzar el seguimiento de fatiga.',
+                      action: ElevatedButton.icon(
+                        onPressed: _navegarACrear,
+                        icon: const Icon(Icons.person_add_alt_1_rounded),
+                        label: const Text('Registrar jugador'),
+                      ),
+                    )
+                  : filtrados.isEmpty
+                      ? const FmsEmptyView(
+                          icon: Icons.search_off_rounded,
+                          title: 'Sin coincidencias',
+                          description:
+                              'Prueba con otro nombre o cambia el filtro de estado.',
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.md,
+                            AppSpacing.xs,
+                            AppSpacing.md,
+                            96,
+                          ),
+                          itemCount: filtrados.length,
+                          itemBuilder: (context, index) {
+                            final j = filtrados[index];
+                            final id = j['id'] as int?;
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.only(bottom: AppSpacing.sm),
+                              child: PlayerCard(
+                                jugador: j,
+                                latestFatigueLevel:
+                                    id != null ? _ultimosNiveles[id] : null,
+                                selected: id != null &&
+                                    id == widget.selectedJugadorId,
+                                onTap: () => _abrirDetalle(j),
+                                onEdit: () => _navegarAEditar(j),
+                                onToggleActive: () => _toggleEstado(j),
+                              ),
+                            );
+                          },
+                        ),
             ),
           ],
         ),

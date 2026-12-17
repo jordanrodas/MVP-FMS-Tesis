@@ -1,139 +1,388 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../services/auth_session.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../widgets/fatigue_indicator.dart';
+import '../widgets/fms_app_bar.dart';
+import '../widgets/responsive_layout.dart';
+import '../widgets/state_views.dart';
+import 'fatiga_resultado_screen.dart';
 
 class FatigaHistorialScreen extends StatefulWidget {
-  const FatigaHistorialScreen({super.key});
+  const FatigaHistorialScreen({
+    super.key,
+    this.jugadorId,
+    this.jugadorNombre,
+    this.embedded = false,
+  });
+
+  final int? jugadorId;
+  final String? jugadorNombre;
+  final bool embedded;
 
   @override
   State<FatigaHistorialScreen> createState() => _FatigaHistorialScreenState();
 }
 
 class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
-  late Future<List<Map<String, dynamic>>> _historial;
+  List<Map<String, dynamic>> _registros = [];
+  bool _loading = true;
+  String? _error;
+  String _filtroNivel = 'todos';
+
+  int? get _effectiveJugadorId {
+    if (widget.jugadorId != null) return widget.jugadorId;
+    if (AuthSession.obtenerRol() == 'jugador') {
+      return AuthSession.obtenerJugadorId();
+    }
+    return null;
+  }
+
+  bool get _isPlayerRoleWithoutProfile =>
+      AuthSession.obtenerRol() == 'jugador' && _effectiveJugadorId == null;
 
   @override
   void initState() {
     super.initState();
-    _historial = ApiService.obtenerHistorialFatiga();
+    _cargarHistorial();
   }
 
-  Color _nivelColor(String nivel) {
-    switch (nivel) {
-      case 'bajo':
-        return Colors.green;
-      case 'moderado':
-        return Colors.orange;
-      default:
-        return Colors.red;
+  Future<void> _cargarHistorial() async {
+    if (_isPlayerRoleWithoutProfile) {
+      setState(() {
+        _loading = false;
+        _error = null;
+        _registros = [];
+      });
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final jid = _effectiveJugadorId;
+      final data = jid != null
+          ? await ApiService.obtenerHistorialFatigaPorJugador(jid)
+          : await ApiService.obtenerHistorialFatiga();
+      if (!mounted) return;
+      setState(() {
+        _registros = data;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
     }
   }
 
-  String _formatoFecha(String? fecha) {
-    if (fecha == null) return '—';
-    return fecha.substring(0, 16).replaceAll('T', ' ');
+  String _formatoFecha(dynamic fecha) {
+    if (fecha == null) return 'Sin fecha';
+    final text = fecha.toString();
+    if (text.length >= 16) {
+      return text.substring(0, 16).replaceAll('T', ' ');
+    }
+    return text;
+  }
+
+  List<Map<String, dynamic>> get _filtrados {
+    if (_filtroNivel == 'todos') return _registros;
+    return _registros.where((p) {
+      final lvl = FatigueLevel.fromRaw(p['nivel_fatiga']);
+      return lvl.label.toLowerCase() == _filtroNivel;
+    }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
+    final body = _buildBody(context);
+    if (widget.embedded) return body;
+
+    final title = widget.jugadorNombre != null
+        ? 'Historial · ${widget.jugadorNombre}'
+        : (_effectiveJugadorId != null
+            ? 'Mi historial de fatiga'
+            : 'Historial de fatiga');
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Historial de fatiga'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-      ),
-      body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: _historial,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Text(
-                'Error: ${snapshot.error.toString().replaceFirst('Exception: ', '')}',
-                style: const TextStyle(color: Colors.red),
-              ),
-            );
-          }
-          final data = snapshot.data ?? [];
-          if (data.isEmpty) {
-            return const Center(
-              child: Text(
-                'No hay predicciones registradas.\n'
-                'Envía una predicción con jugador_id para ver el historial.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 16, color: Colors.grey),
-              ),
-            );
-          }
-          return ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: data.length,
-            itemBuilder: (context, index) {
-              final p = data[index];
-              final nivel = (p['nivel_fatiga'] ?? '').toString();
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'Jugador: ${p['jugador_nombre'] ?? p['jugador_id']}',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          const Spacer(),
-                          Text(
-                            _formatoFecha(p['fecha']),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          _indicador('DSL', p['dsl_estimado']?.toStringAsFixed(1) ?? '—'),
-                          const SizedBox(width: 24),
-                          _indicador('Nivel', nivel),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        p['recomendacion'] ?? '',
-                        style: const TextStyle(fontSize: 13, color: Colors.grey),
-                      ),
-                      Text(
-                        'Modelo: ${p['modelo_version'] ?? '—'}',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                ),
+      appBar: FmsAppBar(title: title),
+      body: body,
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_loading) {
+      return const FmsLoadingView(message: 'Cargando historial de fatiga...');
+    }
+    if (_isPlayerRoleWithoutProfile) {
+      return const FmsEmptyView(
+        icon: Icons.person_off_outlined,
+        title: 'Perfil de jugador no vinculado',
+        description:
+            'Tu cuenta aún no tiene un jugador asociado para consultar tu historial personal.',
+      );
+    }
+    if (_error != null) {
+      return FmsErrorView(message: _error!, onRetry: _cargarHistorial);
+    }
+    if (_registros.isEmpty) {
+      return FmsEmptyView(
+        icon: Icons.history_toggle_off_rounded,
+        title: 'No hay predicciones registradas',
+        description: _effectiveJugadorId != null
+            ? 'Aún no existen evaluaciones asociadas a este jugador.'
+            : 'Envía una evaluación asociando un jugador para consultar el historial.',
+        action: OutlinedButton.icon(
+          onPressed: _cargarHistorial,
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('Actualizar'),
+        ),
+      );
+    }
+
+    final items = _filtrados;
+    final bajoCount = _registros
+        .where((p) => FatigueLevel.fromRaw(p['nivel_fatiga']) == FatigueLevel.low)
+        .length;
+    final moderadoCount = _registros
+        .where(
+          (p) =>
+              FatigueLevel.fromRaw(p['nivel_fatiga']) == FatigueLevel.moderate,
+        )
+        .length;
+    final altoCount = _registros
+        .where(
+          (p) => FatigueLevel.fromRaw(p['nivel_fatiga']) == FatigueLevel.high,
+        )
+        .length;
+
+    return RefreshIndicator(
+      onRefresh: _cargarHistorial,
+      color: AppColors.primaryLime,
+      child: ResponsiveContentContainer(
+        maxWidth: 860,
+        padding: EdgeInsets.zero,
+        child: ListView.builder(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          itemCount: items.length + 2,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return _buildSummaryAndFilters(
+                context,
+                bajoCount: bajoCount,
+                moderadoCount: moderadoCount,
+                altoCount: altoCount,
               );
-            },
-          );
-        },
+            }
+            if (index == 1) {
+              if (items.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.only(top: AppSpacing.md),
+                  child: FmsEmptyView(
+                    icon: Icons.filter_list_off_rounded,
+                    title: 'Sin registros para este filtro',
+                    description:
+                        'Cambia el filtro de nivel para ver otras evaluaciones.',
+                  ),
+                );
+              }
+              return const SizedBox(height: AppSpacing.xs);
+            }
+            final p = items[index - 2];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: _buildHistoryCard(context, p),
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _indicador(String label, String valor) {
-    final Color? color = label == 'Nivel' ? _nivelColor(valor) : null;
+  Widget _buildSummaryAndFilters(
+    BuildContext context, {
+    required int bajoCount,
+    required int moderadoCount,
+    required int altoCount,
+  }) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Wrap(
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.sm,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                _CountChip(
+                  label: 'Total',
+                  count: _registros.length,
+                  color: AppColors.primaryLime,
+                ),
+                _CountChip(
+                  label: 'Bajo',
+                  count: bajoCount,
+                  color: AppColors.fatigueLow,
+                ),
+                _CountChip(
+                  label: 'Moderado',
+                  count: moderadoCount,
+                  color: AppColors.fatigueModerate,
+                ),
+                _CountChip(
+                  label: 'Alto',
+                  count: altoCount,
+                  color: AppColors.fatigueHigh,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final filtro in const ['todos', 'bajo', 'moderado', 'alto'])
+                Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.xs),
+                  child: ChoiceChip(
+                    label: Text(
+                      filtro == 'todos'
+                          ? 'Todos'
+                          : '${filtro[0].toUpperCase()}${filtro.substring(1)}',
+                    ),
+                    selected: _filtroNivel == filtro,
+                    onSelected: (_) => setState(() => _filtroNivel = filtro),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHistoryCard(BuildContext context, Map<String, dynamic> p) {
+    final level = FatigueLevel.fromRaw(p['nivel_fatiga']);
+    final dslRaw = p['dsl_estimado'];
+    final dslText = dslRaw is num
+        ? dslRaw.toStringAsFixed(1)
+        : (dslRaw?.toString() ?? 'Sin datos');
+    final isTeamView = _effectiveJugadorId == null;
+    final playerLabel =
+        p['jugador_nombre']?.toString() ?? 'Jugador ID ${p['jugador_id'] ?? '—'}';
+
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => FatigaResultadoScreen(
+                resultado: p,
+                jugadorNombre: widget.jugadorNombre ??
+                    p['jugador_nombre']?.toString(),
+              ),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (isTeamView)
+                          Text(
+                            playerLabel,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        Text(
+                          _formatoFecha(p['fecha']),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  FatigueIndicator(level: level, compact: true),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: [
+                  Text(
+                    'DSL: $dslText',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: level.color,
+                        ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    'Modelo ${p['modelo_version'] ?? '—'}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
+              ),
+              if ((p['recomendacion']?.toString() ?? '').isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  p['recomendacion'].toString(),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CountChip extends StatelessWidget {
+  const _CountChip({
+    required this.label,
+    required this.count,
+    required this.color,
+  });
+
+  final String label;
+  final int count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 2),
         Text(
-          valor,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: color,
-          ),
+          '$count',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(color: color),
         ),
       ],
     );

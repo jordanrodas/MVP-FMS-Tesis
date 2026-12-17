@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../widgets/fms_app_bar.dart';
+import '../widgets/responsive_layout.dart';
 
 class JugadorFormScreen extends StatefulWidget {
   final Map<String, dynamic>? jugador;
@@ -20,6 +24,13 @@ class _JugadorFormScreenState extends State<JugadorFormScreen> {
 
   bool _editando = false;
   bool _guardando = false;
+
+  static const List<String> _posicionesSugeridas = [
+    'Portero',
+    'Defensa',
+    'Mediocampista',
+    'Delantero',
+  ];
 
   @override
   void initState() {
@@ -52,14 +63,18 @@ class _JugadorFormScreenState extends State<JugadorFormScreen> {
     setState(() => _guardando = true);
     try {
       final nombre = _nombreCtrl.text.trim();
-      final edad = _edadCtrl.text.isEmpty ? null : int.tryParse(_edadCtrl.text);
+      final edad = _edadCtrl.text.trim().isEmpty
+          ? null
+          : int.tryParse(_edadCtrl.text.trim());
       final posicion = _posicionCtrl.text.trim().isEmpty
           ? null
           : _posicionCtrl.text.trim();
-      final peso =
-          _pesoCtrl.text.isEmpty ? null : double.tryParse(_pesoCtrl.text);
-      final talla =
-          _tallaCtrl.text.isEmpty ? null : double.tryParse(_tallaCtrl.text);
+      final peso = _pesoCtrl.text.trim().isEmpty
+          ? null
+          : double.tryParse(_pesoCtrl.text.trim().replaceAll(',', '.'));
+      final talla = _tallaCtrl.text.trim().isEmpty
+          ? null
+          : double.tryParse(_tallaCtrl.text.trim().replaceAll(',', '.'));
 
       if (_editando) {
         await ApiService.actualizarJugador(
@@ -102,110 +117,211 @@ class _JugadorFormScreenState extends State<JugadorFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_editando ? 'Editar jugador' : 'Crear jugador'),
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+      appBar: FmsAppBar(
+        title: _editando ? 'Editar jugador' : 'Registro de jugador',
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            children: [
-              TextFormField(
-                controller: _nombreCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Nombre *',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.person),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Obligatorio';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _edadCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Edad (opcional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.numbers),
-                ),
-                keyboardType: TextInputType.number,
-                validator: (v) {
-                  if (v == null || v.isEmpty) return null;
-                  final n = int.tryParse(v);
-                  if (n == null) return 'Debe ser un número';
-                  if (n <= 0) return 'Debe ser positivo';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _posicionCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Posición (opcional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.sports_soccer),
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _pesoCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Peso kg (opcional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.monitor_weight),
-                ),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (v) {
-                  if (v == null || v.isEmpty) return null;
-                  final n = double.tryParse(v);
-                  if (n == null) return 'Debe ser un número';
-                  if (n <= 0) return 'Debe ser positivo';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _tallaCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Talla m (opcional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.height),
-                ),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (v) {
-                  if (v == null || v.isEmpty) return null;
-                  final n = double.tryParse(v);
-                  if (n == null) return 'Debe ser un número';
-                  if (n <= 0) return 'Debe ser positivo';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  onPressed: _guardando ? null : _guardar,
-                  child: _guardando
-                      ? const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(
-                          _editando ? 'Actualizar' : 'Crear jugador',
-                          style: const TextStyle(fontSize: 16),
+        child: ResponsiveContentContainer(
+          maxWidth: 640,
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Identidad deportiva',
+                          style: textTheme.titleMedium,
                         ),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Text(
+                          'Completa los datos disponibles del futbolista.',
+                          style: textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _nombreCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Nombre completo *',
+                            hintText: 'Ej. Carlos Méndez',
+                            prefixIcon: Icon(Icons.person_outline_rounded),
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'El nombre es obligatorio';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _posicionCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Posición (opcional)',
+                            hintText: 'Ej. Mediocampista',
+                            prefixIcon: Icon(Icons.sports_soccer_rounded),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: _posicionesSugeridas.map((pos) {
+                            final selected =
+                                _posicionCtrl.text.trim().toLowerCase() ==
+                                    pos.toLowerCase();
+                            return ChoiceChip(
+                              label: Text(pos),
+                              selected: selected,
+                              onSelected: (_) {
+                                setState(() => _posicionCtrl.text = pos);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: AppSpacing.md),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Datos antropométricos',
+                          style: textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Text(
+                          'Campos opcionales en unidades estándar (años, kg, m).',
+                          style: textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _edadCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Edad (años, opcional)',
+                            hintText: 'Ej. 22',
+                            prefixIcon: Icon(Icons.cake_outlined),
+                          ),
+                          keyboardType: TextInputType.number,
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) return null;
+                            final n = int.tryParse(v.trim());
+                            if (n == null) return 'Debe ser un número entero';
+                            if (n <= 0) return 'Debe ser mayor a 0';
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _pesoCtrl,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Peso (kg)',
+                                  hintText: 'Ej. 74.5',
+                                  prefixIcon:
+                                      Icon(Icons.monitor_weight_outlined),
+                                ),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                validator: (v) {
+                                  if (v == null || v.trim().isEmpty) {
+                                    return null;
+                                  }
+                                  final n = double.tryParse(
+                                    v.trim().replaceAll(',', '.'),
+                                  );
+                                  if (n == null) return 'Número inválido';
+                                  if (n <= 0) return 'Mayor a 0';
+                                  return null;
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _tallaCtrl,
+                                textInputAction: TextInputAction.done,
+                                decoration: const InputDecoration(
+                                  labelText: 'Talla (m)',
+                                  hintText: 'Ej. 1.78',
+                                  prefixIcon: Icon(Icons.height_rounded),
+                                ),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                validator: (v) {
+                                  if (v == null || v.trim().isEmpty) {
+                                    return null;
+                                  }
+                                  final n = double.tryParse(
+                                    v.trim().replaceAll(',', '.'),
+                                  );
+                                  if (n == null) return 'Número inválido';
+                                  if (n <= 0) return 'Mayor a 0';
+                                  return null;
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                SizedBox(
+                  height: 52,
+                  child: ElevatedButton.icon(
+                    onPressed: _guardando ? null : _guardar,
+                    icon: _guardando
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.onPrimaryDark,
+                            ),
+                          )
+                        : Icon(
+                            _editando
+                                ? Icons.save_outlined
+                                : Icons.person_add_alt_1_rounded,
+                          ),
+                    label: Text(
+                      _guardando
+                          ? 'Guardando...'
+                          : (_editando
+                              ? 'Actualizar jugador'
+                              : 'Registrar jugador'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
