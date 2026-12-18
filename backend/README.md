@@ -3,7 +3,7 @@
 Backend Flask para el monitoreo de futbolistas con Machine Learning.
 
 **Modulo principal — Fatiga (Fase 4):** Predice DSL (Dynamic Stress Load) como
-score de fatiga por sesion usando RandomForestRegressor sobre el dataset
+indicador de carga por sesión con Random Forest, Ridge, Extra Trees o Gradient Boosting sobre el dataset
 `football_fatigue_dsl.csv`. **Regresion**, metricas MAE/RMSE/R².
 
 **Modulo legacy — Lesion (Fase 3):** Clasificacion binaria de riesgo de lesion
@@ -17,9 +17,16 @@ temporal util para supervivencia. Requiere datos en la tabla o seed sintetico.
 
 ## Requisitos
 
-- Python 3.10+
+- Python 3.13 (probado con 3.13.2)
 - pip
 - Entorno virtual (recomendado)
+
+## Inicio rápido
+
+Consulta [la guía de ejecución y despliegue](DESPLIEGUE.md) para el paquete
+multimodelo, las claves, la primera cuenta y Docker. La comparación está en
+[resultados de validación por ID](ml/docs/comparacion_fatiga.json).
+El modelo de lesiones y MLflow solo se usan en el flujo anterior.
 
 ## Instalacion
 
@@ -27,7 +34,7 @@ temporal util para supervivencia. Requiere datos en la tabla o seed sintetico.
 cd backend
 python -m venv venv
 venv\Scripts\activate      # Windows
-pip install -r requirements.txt
+python -m pip install -r requirements-runtime.txt
 ```
 
 ## Datasets
@@ -47,10 +54,13 @@ venv\Scripts\python -c "from database.init_db import crear_tablas; crear_tablas(
 
 ```bash
 cd backend
-venv\Scripts\python app.py
+venv\Scripts\python server.py configurar  # Solo la primera vez, si no existe .env
+venv\Scripts\python server.py admin       # Solo si no hay usuarios
+venv\Scripts\python server.py servir
 ```
 
-Servidor en `http://localhost:5000`
+Servidor en `http://127.0.0.1:5000`. Usa el token de inicio de sesión
+como `Authorization: Bearer <token>` para los datos y las predicciones.
 
 ## Endpoints
 
@@ -79,7 +89,9 @@ Servidor en `http://localhost:5000`
 ### Machine Learning — Fatiga (Fase 4, principal)
 | Metodo | Ruta | Descripcion |
 |---|---|---|
-| POST | /entrenar-modelo | Entrena RandomForestRegressor con DSL |
+| GET | /health | Comprueba el modelo activo y la base de datos |
+| GET | /modelos | Compara los regresores disponibles |
+| POST | /entrenar-modelo | Solo administrador, requiere habilitar el entrenamiento |
 | POST | /prediccion | Predice DSL / nivel de fatiga de un jugador |
 | GET | /modelo-info | Metricas y umbrales del modelo de fatiga |
 
@@ -106,63 +118,11 @@ el dataset no incluye una variable temporal util.
 
 ## Ejemplos de llamadas
 
-### POST /entrenar-modelo (Fatiga — principal)
-```bash
-curl -X POST http://localhost:5000/entrenar-modelo
-```
+### DSL
 
-Respuesta:
-```json
-{
-    "mensaje": "Modelo de fatiga entrenado correctamente",
-    "modelo_version": "fatigue_rf_v1",
-    "mae": 25.13,
-    "rmse": 40.30,
-    "r2": 0.9204,
-    "umbral_bajo": 184.0,
-    "umbral_alto": 258.0,
-    "total_registros": 174
-}
-```
-
-### POST /prediccion (Fatiga — principal)
-```json
-{
-    "heart_rate_avg": 142,
-    "hrv": 38,
-    "sleep_hours": 7.2,
-    "rpe": 7,
-    "distance_km": 8.5,
-    "sprint_count": 15,
-    "accelerations": 25,
-    "decelerations": 18,
-    "training_load": 650,
-    "recovery_time_hours": 48,
-    "muscle_soreness": 3,
-    "stress_level": 4,
-    "hydration_status": 1,
-    "injury_history": 0,
-    "session_duration_min": 90,
-    "player_age": 22,
-    "bmi": 23.5,
-    "body_fat_percent": 12
-}
-```
-
-Respuesta:
-```json
-{
-    "dsl_estimado": 72.5,
-    "nivel_fatiga": "alto",
-    "recomendacion": "Reducir carga las proximas 24-48h",
-    "modelo_version": "fatigue_rf_v1"
-}
-```
-
-### GET /modelo-info (Fatiga — principal)
-```bash
-curl http://localhost:5000/modelo-info
-```
+Consulta el [ejemplo completo de autenticación, comparación y predicción](DESPLIEGUE.md#probar-la-api).
+El cuerpo contiene las 33 variables de la evaluación y, opcionalmente, `modelo`
+y `jugador_id`. Los ejemplos históricos de abajo también requieren autenticación.
 
 ### POST /entrenar-modelo-legacy (Lesion — legacy)
 ```bash
@@ -248,11 +208,11 @@ curl http://localhost:5000/modelo-legacy-info
 
 ## MLflow UI
 
-Para visualizar experimentos y modelos registrados:
+Solo para el modelo anterior, con `requirements.txt` instalado. Para visualizar experimentos y modelos registrados:
 
 ```bash
 cd backend
-venv\Scripts\mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5001
+venv\Scripts\mlflow ui --backend-store-uri sqlite:///ml/mlruns/mlflow.db --port 5001
 ```
 
 Abrir `http://localhost:5001` en el navegador.
@@ -287,6 +247,7 @@ backend/
 │   │   └── registrar_modelo.py                # Fase 3 — legacy
 │   ├── preprocessing/
 │   ├── models/
+│   │   ├── fatiga.joblib                      # Cuatro regresores (local)
 │   │   ├── modelo_rf.pkl                      # Legacy
 │   │   ├── modelo_fatiga_rf.pkl               # Fatiga
 │   │   ├── preprocessor.pkl
@@ -298,5 +259,9 @@ backend/
 │   │   └── DATASHEET.md
 │   └── __init__.py
 ├── requirements.txt
+├── requirements-runtime.txt
+├── server.py
+├── Dockerfile
+├── compose.yaml
 └── README.md
 ```

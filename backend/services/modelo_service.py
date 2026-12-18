@@ -7,11 +7,13 @@ realizar predicciones con el dataset real y obtener info de MLflow.
 
 import json
 import os
+from functools import lru_cache
 import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 
-from ml.training.entrenar_modelo import ALL_FEATURES
+from ml.fatiga import PAQUETE, PREDETERMINADO
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_PATH = os.path.join(BASE, "ml", "models", "modelo_rf.pkl")
@@ -62,6 +64,7 @@ def predecir_riesgo(features: dict):
     -------
     dict con riesgo (str), probabilidad (float) y clase_predicha (int)
     """
+    from ml.training.entrenar_modelo import ALL_FEATURES
     modelo = _cargar_modelo()
 
     # Convertir dict a DataFrame (el Pipeline espera nombres de columnas)
@@ -109,20 +112,48 @@ def obtener_info_modelo():
 FATIGA_MODEL_PATH = os.path.join(BASE, "ml", "models", "modelo_fatiga_rf.pkl")
 FATIGA_METRICS_PATH = os.path.join(BASE, "ml", "models", "metricas_fatiga.json")
 
-_modelo_fatiga = None
-_metricas_fatiga_cache = None
+@lru_cache(maxsize=1)
+def paquete_fatiga():
+    if PAQUETE.is_file():
+        paquete = joblib.load(PAQUETE)
+        if paquete["comunes"]["sklearn"] != sklearn.__version__:
+            raise RuntimeError("La version de scikit-learn no coincide con el entrenamiento.")
+        return paquete
+    # Compatibilidad con el clon que solo contiene el bosque original.
+    if not os.path.isfile(FATIGA_MODEL_PATH) or not os.path.isfile(FATIGA_METRICS_PATH):
+        raise FileNotFoundError("No hay un modelo DSL disponible.")
+    with open(FATIGA_METRICS_PATH, encoding="utf-8") as archivo:
+        info = json.load(archivo)
+    return {
+        "comunes": {},
+        "resultados": {"rf": info},
+        "modelos": {"rf": joblib.load(FATIGA_MODEL_PATH)},
+    }
 
 
-def _cargar_modelo_fatiga():
-    global _modelo_fatiga
-    if _modelo_fatiga is None:
-        if not os.path.exists(FATIGA_MODEL_PATH):
-            raise FileNotFoundError(
-                "No se encontro el modelo de fatiga. "
-                "Ejecuta primero POST /entrenar-modelo"
-            )
-        _modelo_fatiga = joblib.load(FATIGA_MODEL_PATH)
-    return _modelo_fatiga
+def obtener_info_modelo_fatiga(nombre=PREDETERMINADO, paquete=None):
+    paquete = paquete or paquete_fatiga()
+    if not isinstance(nombre, str) or nombre not in paquete["modelos"]:
+        raise ValueError("Modelo no disponible. Consulta GET /modelos.")
+    return {**paquete["comunes"], **paquete["resultados"][nombre], "id_modelo": nombre}
+
+
+def listar_modelos():
+    paquete = paquete_fatiga()
+    return {
+        "predeterminado": PREDETERMINADO,
+        "validacion": paquete["comunes"].get("validacion"),
+        "referencia_media": paquete["comunes"].get("referencia_media"),
+        "modelos": [
+            {"id": clave, "nombre": info["modelo"], "version": info["modelo_version"],
+             "metricas": info["metricas"]}
+            for clave, info in paquete["resultados"].items()
+        ],
+    }
+
+
+def recargar_modelo_fatiga():
+    paquete_fatiga.cache_clear()
 
 
 def _clasificar_fatiga(dsl, umbral_bajo, umbral_alto):
@@ -144,43 +175,29 @@ def _generar_recomendacion(nivel):
             "Continuar con el plan de entrenamiento.")
 
 
-def predecir_fatiga(features):
-    modelo = _cargar_modelo_fatiga()
-    metricas = obtener_info_modelo_fatiga()
-    feature_cols = metricas["columnas_features"]
-    X = pd.DataFrame([features])
-    faltantes = [c for c in feature_cols if c not in X.columns]
+def predecir_fatiga(features, nombre=PREDETERMINADO):
+    paquete = paquete_fatiga()
+    info = obtener_info_modelo_fatiga(nombre, paquete)
+    columnas = info["columnas_features"]
+    faltantes = [col for col in columnas if col not in features]
     if faltantes:
         raise ValueError(f"Faltan columnas requeridas: {faltantes}")
-    X = X[feature_cols]
-    dsl_estimado = float(modelo.predict(X)[0])
-    dsl_estimado = round(dsl_estimado, 1)
-    umbral_bajo = metricas["umbrales_fatiga"]["bajo_max"]
-    umbral_alto = metricas["umbrales_fatiga"]["moderado_max"]
-    nivel = _clasificar_fatiga(dsl_estimado, umbral_bajo, umbral_alto)
+    valores = [features[col] for col in columnas]
+    try:
+        if any(isinstance(v, bool) for v in valores):
+            raise ValueError()
+        x = np.asarray([valores], dtype=float)
+        if x.shape != (1, len(columnas)) or not np.isfinite(x).all():
+            raise ValueError()
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError("Las 33 variables deben ser numeros finitos.") from None
+    dsl = round(float(paquete["modelos"][nombre].predict(x)[0]), 1)
+    umbrales = info["umbrales_fatiga"]
+    nivel = _clasificar_fatiga(dsl, umbrales["bajo_max"], umbrales["moderado_max"])
     return {
-        "dsl_estimado": dsl_estimado,
+        "dsl_estimado": dsl,
         "nivel_fatiga": nivel,
         "recomendacion": _generar_recomendacion(nivel),
-        "modelo_version": metricas.get("modelo_version", "fatigue_rf_v1"),
+        "modelo_version": info["modelo_version"],
+        "id_modelo": nombre,
     }
-
-
-def recargar_modelo_fatiga():
-    global _modelo_fatiga
-    _modelo_fatiga = None
-    print("[FATIGA] Cache de modelo invalidada")
-
-
-def obtener_info_modelo_fatiga():
-    global _metricas_fatiga_cache
-    if _metricas_fatiga_cache is not None:
-        return _metricas_fatiga_cache
-    if not os.path.exists(FATIGA_METRICS_PATH):
-        raise FileNotFoundError(
-            "No se encontraron metricas de fatiga. "
-            "Ejecuta primero POST /entrenar-modelo"
-        )
-    with open(FATIGA_METRICS_PATH, "r", encoding="utf-8") as f:
-        _metricas_fatiga_cache = json.load(f)
-    return _metricas_fatiga_cache

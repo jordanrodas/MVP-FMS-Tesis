@@ -7,7 +7,7 @@ import sqlite3
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Ruta completa a la base de datos
-DB_PATH = os.path.join(BASE_DIR, "database", "database.db")
+DB_PATH = os.getenv("FMS_DB_PATH", os.path.join(BASE_DIR, "database", "database.db"))
 
 def get_connection():
     """Retorna una conexion a SQLite con row_factory activado."""

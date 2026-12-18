@@ -1,4 +1,5 @@
 import json as json_module
+import os
 
 from flask import Blueprint, jsonify, request
 
@@ -49,6 +50,8 @@ def register():
 
     total = contar_usuarios()
     if total == 0:
+        if os.getenv("FMS_DISABLE_BOOTSTRAP") == "1":
+            return jsonify(error="El primer administrador se crea desde la consola del servidor."), 403
         if rol != "admin":
             return jsonify({"error": "El primer usuario debe tener rol admin"}), 403
     else:

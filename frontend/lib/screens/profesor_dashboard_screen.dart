@@ -3,9 +3,9 @@ import '../services/api_service.dart';
 import '../services/auth_session.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/dsl_charts.dart';
 import '../widgets/fatigue_indicator.dart';
 import '../widgets/fms_app_bar.dart';
-import '../widgets/metric_card.dart';
 import '../widgets/player_card.dart';
 import '../widgets/responsive_layout.dart';
 import '../widgets/state_views.dart';
@@ -16,7 +16,7 @@ import 'jugadores_screen.dart';
 import 'supervivencia_screen.dart';
 
 /// Pantallas 02 (Inicio Entrenador móvil) y 13 (Vista Tablet en Campo)
-/// compartiendo estado, datos y permisos del rol profesor.
+/// alineadas con Stitch, compartiendo estado, datos y permisos del rol profesor.
 class ProfesorDashboardScreen extends StatefulWidget {
   const ProfesorDashboardScreen({super.key});
 
@@ -26,7 +26,9 @@ class ProfesorDashboardScreen extends StatefulWidget {
 }
 
 class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
-  int _tabIndex = 0;
+  int _tabIndex = 0; // 0: Inicio, 1: Jugadores, 2: Evaluar, 3: Historial, 4: Supervivencia
+  FatigueLevel? _playersFatigueFilter;
+  bool _showAllSquadInTablet = false;
   bool _loading = true;
   String? _summaryError;
 
@@ -81,14 +83,71 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
     Navigator.pushReplacementNamed(context, '/login');
   }
 
-  FatigueLevel? _latestForPlayer(int? jugadorId) {
+  Map<String, dynamic>? _latestEvalForPlayer(int? jugadorId) {
     if (jugadorId == null) return null;
     for (final item in _historial) {
-      if (item['jugador_id'] == jugadorId) {
-        return FatigueLevel.fromRaw(item['nivel_fatiga']);
-      }
+      if (item['jugador_id'] == jugadorId) return item;
     }
     return null;
+  }
+
+  FatigueLevel _latestLevelForPlayer(int? jugadorId) {
+    final latest = _latestEvalForPlayer(jugadorId);
+    if (latest == null) return FatigueLevel.unknown;
+    return FatigueLevel.fromRaw(latest['nivel_fatiga']);
+  }
+
+  ({int low, int moderate, int high}) _squadCounts() {
+    int low = 0;
+    int moderate = 0;
+    int high = 0;
+    for (final j in _jugadores) {
+      final activo = j['activo'] == 1 || j['activo'] == true;
+      if (!activo) continue;
+      final level = _latestLevelForPlayer(j['id'] as int?);
+      if (level == FatigueLevel.low) low++;
+      if (level == FatigueLevel.moderate) moderate++;
+      if (level == FatigueLevel.high) high++;
+    }
+    return (low: low, moderate: moderate, high: high);
+  }
+
+  List<Map<String, dynamic>> _priorityPlayers() {
+    final list = _jugadores.where((j) {
+      final activo = j['activo'] == 1 || j['activo'] == true;
+      if (!activo) return false;
+      final lvl = _latestLevelForPlayer(j['id'] as int?);
+      return lvl == FatigueLevel.high || lvl == FatigueLevel.moderate;
+    }).toList();
+
+    list.sort((a, b) {
+      final dslA =
+          (_latestEvalForPlayer(a['id'] as int?)?['dsl_estimado'] as num?) ?? 0;
+      final dslB =
+          (_latestEvalForPlayer(b['id'] as int?)?['dsl_estimado'] as num?) ?? 0;
+      return dslB.compareTo(dslA);
+    });
+    return list;
+  }
+
+  List<DslChartPoint> _recentBarPoints() {
+    final points = <DslChartPoint>[];
+    for (final item in _historial.take(6).toList().reversed) {
+      final dsl = item['dsl_estimado'];
+      if (dsl is num) {
+        final rawDate = item['fecha']?.toString() ?? '';
+        final label =
+            rawDate.length >= 10 ? rawDate.substring(5, 10) : 'Ses.';
+        points.add(
+          DslChartPoint(
+            label: label,
+            dsl: dsl.toDouble(),
+            level: FatigueLevel.fromRaw(item['nivel_fatiga']),
+          ),
+        );
+      }
+    }
+    return points;
   }
 
   @override
@@ -100,12 +159,15 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
   }
 
   Widget _buildMobileScaffold(BuildContext context) {
-    final mobileIndex = _tabIndex > 3 ? 0 : _tabIndex;
     final pages = [
       _buildOverviewMobile(context),
-      const JugadoresScreen(embedded: true),
+      JugadoresScreen(
+        embedded: true,
+        initialFatigueFilter: _playersFatigueFilter,
+      ),
       const FatigaInputScreen(embedded: true),
       const FatigaHistorialScreen(embedded: true),
+      const SupervivenciaScreen(embedded: true),
     ];
 
     return Scaffold(
@@ -115,32 +177,13 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
         showSessionActions: true,
         onLogout: _cerrarSesion,
       ),
-      body: SafeArea(child: pages[mobileIndex]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: mobileIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Inicio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups_rounded),
-            label: 'Jugadores',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.monitor_heart_outlined),
-            selectedIcon: Icon(Icons.monitor_heart_rounded),
-            label: 'Evaluar',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_rounded),
-            selectedIcon: Icon(Icons.history_rounded),
-            label: 'Historial',
-          ),
-        ],
+      body: SafeArea(child: pages[_tabIndex]),
+      bottomNavigationBar: _CoachBottomBar(
+        currentIndex: _tabIndex,
+        onSelect: (idx) => setState(() {
+          if (idx != 1) _playersFatigueFilter = null;
+          _tabIndex = idx;
+        }),
       ),
     );
   }
@@ -212,12 +255,13 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
   }
 
   Widget _buildOverviewMobile(BuildContext context) {
-    final activePlayers = _jugadores
-        .where((j) => j['activo'] == 1 || j['activo'] == true)
-        .length;
-    final highAlerts = _historial
-        .where((h) => FatigueLevel.fromRaw(h['nivel_fatiga']) == FatigueLevel.high)
-        .length;
+    final counts = _squadCounts();
+    final totalEvaluated = counts.low + counts.moderate + counts.high;
+    final priority = _priorityPlayers();
+    final bars = _recentBarPoints();
+    final avgDsl = bars.isEmpty
+        ? null
+        : bars.map((b) => b.dsl).reduce((a, b) => a + b) / bars.length;
 
     return RefreshIndicator(
       onRefresh: _cargarResumen,
@@ -226,6 +270,33 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
         padding: const EdgeInsets.all(AppSpacing.md),
         children: [
           _buildWelcomeHeader(context),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: () => setState(() => _tabIndex = 2),
+                    icon: const Icon(Icons.add_circle_outline_rounded),
+                    label: const Text('Nueva evaluación'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              SizedBox(
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () => setState(() {
+                    _playersFatigueFilter = null;
+                    _tabIndex = 1;
+                  }),
+                  icon: const Icon(Icons.groups_rounded),
+                  label: const Text('Mis jugadores'),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.md),
           if (_loading)
             const LinearProgressIndicator(color: AppColors.primaryLime)
@@ -240,77 +311,169 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
                 icon: Icons.cloud_off_rounded,
               ),
             ),
-          if (!_loading && _summaryError == null) ...[
-            MetricCard(
-              title: 'Plantilla activa',
-              value: '$activePlayers / ${_jugadores.length} jugadores',
-              icon: Icons.groups_rounded,
-              accentColor: AppColors.primaryLime,
-              subtitle: 'Jugadores habilitados para seguimiento',
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Resumen del plantel',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      Text(
+                        '$totalEvaluated evaluados',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SquadLevelTile(
+                          level: FatigueLevel.low,
+                          count: counts.low,
+                          onTap: () => setState(() {
+                            _playersFatigueFilter = FatigueLevel.low;
+                            _tabIndex = 1;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: _SquadLevelTile(
+                          level: FatigueLevel.moderate,
+                          count: counts.moderate,
+                          onTap: () => setState(() {
+                            _playersFatigueFilter = FatigueLevel.moderate;
+                            _tabIndex = 1;
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: _SquadLevelTile(
+                          level: FatigueLevel.high,
+                          count: counts.high,
+                          onTap: () => setState(() {
+                            _playersFatigueFilter = FatigueLevel.high;
+                            _tabIndex = 1;
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: [
-                Expanded(
-                  child: MetricCard(
-                    title: 'Evaluaciones',
-                    value: '${_historial.length}',
-                    icon: Icons.analytics_outlined,
-                    accentColor: AppColors.infoBlue,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Carga física del equipo',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              'Últimas ${bars.length} evaluaciones registradas',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        avgDsl != null
+                            ? '${avgDsl.toStringAsFixed(0)} DSL prom.'
+                            : 'Sin datos',
+                        style: const TextStyle(
+                          color: AppColors.primaryLime,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  DslBarChart(points: bars),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Container(
+                width: 10,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: AppColors.fatigueHigh,
+                  borderRadius: BorderRadius.circular(2.5),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  'Requieren atención',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              Text(
+                'Prioridad alta',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          if (priority.isEmpty)
+            const FmsEmptyView(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Sin alertas prioritarias',
+              description:
+                  'No hay jugadores activos con fatiga moderada o alta en sus últimas evaluaciones.',
+            )
+          else
+            for (final j in priority.take(4)) ...[
+              PlayerCard(
+                jugador: j,
+                latestFatigueLevel: _latestLevelForPlayer(j['id'] as int?),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => JugadorDetalleScreen(
+                      jugadorId: j['id'] as int,
+                      initialJugador: j,
+                      onJugadorChanged: _cargarResumen,
+                    ),
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: MetricCard(
-                    title: 'Nivel alto',
-                    value: '$highAlerts',
-                    icon: Icons.warning_amber_rounded,
-                    accentColor: AppColors.fatigueHigh,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-          ],
-          Text(
-            'Acciones principales',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          _ActionCard(
-            icon: Icons.groups_rounded,
-            title: 'Mis jugadores',
-            subtitle: 'Consultar plantilla, perfiles y registro de futbolistas',
-            accentColor: AppColors.primaryLime,
-            onTap: () => setState(() => _tabIndex = 1),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          _ActionCard(
-            icon: Icons.monitor_heart_outlined,
-            title: 'Evaluación física y predicción',
-            subtitle: 'Capturar 33 variables o ejecutar prueba de estimación DSL',
-            accentColor: AppColors.fatigueModerate,
-            onTap: () => setState(() => _tabIndex = 2),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          _ActionCard(
-            icon: Icons.history_rounded,
-            title: 'Historial de fatiga',
-            subtitle: 'Revisar estimaciones anteriores del equipo',
-            accentColor: AppColors.infoBlue,
-            onTap: () => setState(() => _tabIndex = 3),
-          ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+            ],
           const SizedBox(height: AppSpacing.sm),
           _ActionCard(
             icon: Icons.science_outlined,
             title: 'Análisis de supervivencia',
-            subtitle: 'Sección experimental (requiere endpoint de supervivencia)',
+            subtitle: 'Módulo experimental (requiere endpoint de supervivencia)',
             accentColor: AppColors.experimentalPurple,
             badge: 'Experimental',
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const SupervivenciaScreen()),
-            ),
+            onTap: () => setState(() => _tabIndex = 4),
           ),
         ],
       ),
@@ -318,12 +481,12 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
   }
 
   Widget _buildTabletFieldOverview(BuildContext context) {
-    final activePlayers = _jugadores
+    final counts = _squadCounts();
+    final priority = _priorityPlayers();
+    final activeList = _jugadores
         .where((j) => j['activo'] == 1 || j['activo'] == true)
-        .length;
-    final highAlerts = _historial
-        .where((h) => FatigueLevel.fromRaw(h['nivel_fatiga']) == FatigueLevel.high)
-        .length;
+        .toList();
+    final displayedList = _showAllSquadInTablet ? activeList : priority;
 
     return Row(
       children: [
@@ -337,52 +500,37 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
               children: [
                 _buildWelcomeHeader(context),
                 const SizedBox(height: AppSpacing.md),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final kpis = [
-                      MetricCard(
-                        title: 'Jugadores activos',
-                        value: '$activePlayers/${_jugadores.length}',
-                        icon: Icons.groups_rounded,
-                        accentColor: AppColors.primaryLime,
-                      ),
-                      MetricCard(
-                        title: 'Evaluaciones',
-                        value: '${_historial.length}',
-                        icon: Icons.analytics_outlined,
-                        accentColor: AppColors.infoBlue,
-                      ),
-                      MetricCard(
-                        title: 'Alertas altas',
-                        value: '$highAlerts',
-                        icon: Icons.warning_amber_rounded,
-                        accentColor: AppColors.fatigueHigh,
-                      ),
-                    ];
-                    final cols = constraints.maxWidth >= 560
-                        ? 3
-                        : (constraints.maxWidth >= 340 ? 2 : 1);
-                    if (cols == 1) {
-                      return Column(
-                        children: [
-                          for (final k in kpis) ...[
-                            k,
-                            const SizedBox(height: AppSpacing.xs),
-                          ],
-                        ],
-                      );
-                    }
-                    final itemWidth = (constraints.maxWidth -
-                            AppSpacing.sm * (cols - 1)) /
-                        cols;
-                    return Wrap(
-                      spacing: AppSpacing.sm,
-                      runSpacing: AppSpacing.sm,
-                      children: kpis
-                          .map((k) => SizedBox(width: itemWidth, child: k))
-                          .toList(),
-                    );
-                  },
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _SquadLevelTile(
+                            level: FatigueLevel.low,
+                            count: counts.low,
+                            compact: true,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: _SquadLevelTile(
+                            level: FatigueLevel.moderate,
+                            count: counts.moderate,
+                            compact: true,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: _SquadLevelTile(
+                            level: FatigueLevel.high,
+                            count: counts.high,
+                            compact: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Wrap(
@@ -399,35 +547,50 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
                       icon: const Icon(Icons.history_rounded),
                       label: const Text('Ver historial'),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: () => setState(() => _tabIndex = 4),
-                      icon: const Icon(Icons.science_outlined),
-                      label: const Text('Supervivencia (Exp.)'),
-                    ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
-                Text(
-                  'Plantilla en campo',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _showAllSquadInTablet
+                            ? 'Plantel activo (${activeList.length})'
+                            : 'Requieren atención (${priority.length})',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(
+                        () => _showAllSquadInTablet = !_showAllSquadInTablet,
+                      ),
+                      child: Text(
+                        _showAllSquadInTablet ? 'Solo prioridad' : 'Ver todos',
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 if (_loading)
                   const FmsLoadingView(message: 'Cargando plantilla...')
                 else if (_summaryError != null)
                   FmsErrorView(message: _summaryError!, onRetry: _cargarResumen)
-                else if (_jugadores.isEmpty)
-                  const FmsEmptyView(
+                else if (displayedList.isEmpty)
+                  FmsEmptyView(
                     icon: Icons.groups_outlined,
-                    title: 'Sin jugadores registrados',
-                    description:
-                        'Ve a la pestaña Jugadores para registrar el primer futbolista.',
+                    title: _showAllSquadInTablet
+                        ? 'Sin jugadores activos'
+                        : 'Sin alertas prioritarias',
+                    description: _showAllSquadInTablet
+                        ? 'Ve a Jugadores para registrar futbolistas.'
+                        : 'Pulsa "Ver todos" para inspeccionar el plantel completo.',
                   )
                 else
-                  for (final j in _jugadores) ...[
+                  for (final j in displayedList) ...[
                     PlayerCard(
                       jugador: j,
-                      latestFatigueLevel: _latestForPlayer(j['id'] as int?),
+                      latestFatigueLevel:
+                          _latestLevelForPlayer(j['id'] as int?),
                       selected: _selectedJugador?['id'] == j['id'],
                       onTap: () => setState(() => _selectedJugador = j),
                     ),
@@ -501,7 +664,7 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: AppColors.primaryLime.withValues(alpha: 0.16),
+                color: AppColors.primaryContainer,
                 borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
                 border: Border.all(
                   color: AppColors.primaryLime.withValues(alpha: 0.5),
@@ -517,19 +680,232 @@ class _ProfesorDashboardScreenState extends State<ProfesorDashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Panel de control · $username',
-                    style: Theme.of(context).textTheme.titleMedium,
+                  const Text(
+                    'CONTROL DE CARGA · PANEL TÉCNICO',
+                    style: TextStyle(
+                      color: AppColors.primaryLime,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Seguimiento de carga física y estimación DSL',
-                    style: Theme.of(context).textTheme.bodySmall,
+                    'Buenos días, $username',
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SquadLevelTile extends StatelessWidget {
+  const _SquadLevelTile({
+    required this.level,
+    required this.count,
+    this.onTap,
+    this.compact = false,
+  });
+
+  final FatigueLevel level;
+  final int count;
+  final VoidCallback? onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: Container(
+        padding: EdgeInsets.all(compact ? AppSpacing.xs : AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: level.containerColor,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          border: Border.all(color: level.color.withValues(alpha: 0.35)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: level.color,
+                    borderRadius: BorderRadius.circular(2.5),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(level.icon, size: 14, color: level.onContainerColor),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '$count',
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    color: level.onContainerColor,
+                  ),
+            ),
+            Text(
+              level.label,
+              style: TextStyle(
+                color: level.onContainerColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CoachBottomBar extends StatelessWidget {
+  const _CoachBottomBar({
+    required this.currentIndex,
+    required this.onSelect,
+  });
+
+  final int currentIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.backgroundSecondary,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 66,
+          child: Row(
+            children: [
+              _NavItem(
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                label: 'Inicio',
+                selected: currentIndex == 0,
+                onTap: () => onSelect(0),
+              ),
+              _NavItem(
+                icon: Icons.groups_outlined,
+                selectedIcon: Icons.groups_rounded,
+                label: 'Jugadores',
+                selected: currentIndex == 1,
+                onTap: () => onSelect(1),
+              ),
+              Expanded(
+                child: InkWell(
+                  onTap: () => onSelect(2),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryLime,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.backgroundPrimary,
+                            width: 2,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.add_chart_rounded,
+                          color: AppColors.onPrimaryDark,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Evaluar',
+                        style: TextStyle(
+                          color: AppColors.primaryLime,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              _NavItem(
+                icon: Icons.history_rounded,
+                selectedIcon: Icons.history_rounded,
+                label: 'Historial',
+                selected: currentIndex == 3,
+                onTap: () => onSelect(3),
+              ),
+              _NavItem(
+                icon: Icons.science_outlined,
+                selectedIcon: Icons.science_rounded,
+                label: 'Superviv.',
+                selected: currentIndex == 4,
+                onTap: () => onSelect(4),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.primaryLime : AppColors.textSecondary;
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 56,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(selected ? selectedIcon : icon, color: color, size: 22),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -49,6 +49,32 @@ enum FatigueLevel {
     }
   }
 
+  Color get containerColor {
+    switch (this) {
+      case FatigueLevel.low:
+        return AppColors.fatigueLowContainer;
+      case FatigueLevel.moderate:
+        return AppColors.fatigueModerateContainer;
+      case FatigueLevel.high:
+        return AppColors.fatigueHighContainer;
+      case FatigueLevel.unknown:
+        return AppColors.fatigueUnknownContainer;
+    }
+  }
+
+  Color get onContainerColor {
+    switch (this) {
+      case FatigueLevel.low:
+        return AppColors.fatigueLow;
+      case FatigueLevel.moderate:
+        return AppColors.fatigueModerate;
+      case FatigueLevel.high:
+        return AppColors.fatigueHighOnContainer;
+      case FatigueLevel.unknown:
+        return AppColors.textSecondary;
+    }
+  }
+
   IconData get icon {
     switch (this) {
       case FatigueLevel.low:
@@ -62,8 +88,8 @@ enum FatigueLevel {
     }
   }
 
-  /// Número de barras/tarjetas verticales activas para distinguir el nivel sin
-  /// depender exclusivamente del color.
+  /// Número de tarjetas arbitrales verticales activas para distinguir el nivel
+  /// sin depender exclusivamente del color.
   int get activeCards {
     switch (this) {
       case FatigueLevel.low:
@@ -78,8 +104,8 @@ enum FatigueLevel {
   }
 }
 
-/// Indicador visual inspirado en las tarjetas arbitrales de fútbol:
-/// combina rectángulos verticales, icono y etiqueta legible.
+/// Indicador visual inspirado en las tarjetas arbitrales de fútbol (Stitch):
+/// rectángulos verticales + icono + etiqueta legible sobre contenedor semántico.
 class FatigueIndicator extends StatelessWidget {
   const FatigueIndicator({
     super.key,
@@ -93,20 +119,21 @@ class FatigueIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = level.color;
-    final cardWidth = compact ? 7.0 : 10.0;
-    final cardHeight = compact ? 16.0 : 22.0;
+    final onContainer = level.onContainerColor;
+    final cardWidth = compact ? 7.0 : 9.0;
+    final cardHeight = compact ? 14.0 : 18.0;
 
     return Semantics(
       label: 'Nivel de fatiga: ${level.label}',
       child: Container(
         padding: EdgeInsets.symmetric(
           horizontal: compact ? AppSpacing.xs : AppSpacing.sm,
-          vertical: compact ? AppSpacing.xxs + 2 : AppSpacing.xs,
+          vertical: compact ? AppSpacing.xxs + 1 : AppSpacing.xs,
         ),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
+          color: level.containerColor,
           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-          border: Border.all(color: color.withValues(alpha: 0.55)),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -116,19 +143,15 @@ class FatigueIndicator extends StatelessWidget {
               children: List.generate(3, (index) {
                 final isActive = index < level.activeCards;
                 return Padding(
-                  padding: EdgeInsets.only(right: index < 2 ? 3 : 0),
+                  padding: EdgeInsets.only(right: index < 2 ? 2.5 : 0),
                   child: Container(
                     width: cardWidth,
                     height: cardHeight,
                     decoration: BoxDecoration(
-                      color: isActive
-                          ? color
-                          : AppColors.surfaceElevated,
+                      color: isActive ? color : AppColors.surfaceCard,
                       borderRadius: BorderRadius.circular(2.5),
                       border: Border.all(
-                        color: isActive
-                            ? color
-                            : AppColors.border,
+                        color: isActive ? color : AppColors.border,
                         width: 1,
                       ),
                     ),
@@ -139,15 +162,15 @@ class FatigueIndicator extends StatelessWidget {
             SizedBox(width: compact ? 6 : 8),
             Icon(
               level.icon,
-              size: compact ? 15 : 18,
-              color: color,
+              size: compact ? 14 : 17,
+              color: onContainer,
             ),
             const SizedBox(width: 4),
             Text(
               level.label,
               style: TextStyle(
-                color: color,
-                fontSize: compact ? 12 : 14,
+                color: onContainer,
+                fontSize: compact ? 12 : 13,
                 fontWeight: FontWeight.w700,
               ),
             ),

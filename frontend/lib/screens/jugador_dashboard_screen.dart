@@ -3,6 +3,7 @@ import '../services/api_service.dart';
 import '../services/auth_session.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/dsl_charts.dart';
 import '../widgets/fatigue_indicator.dart';
 import '../widgets/fms_app_bar.dart';
 import '../widgets/metric_card.dart';
@@ -11,7 +12,7 @@ import '../widgets/state_views.dart';
 import 'fatiga_historial_screen.dart';
 import 'fatiga_resultado_screen.dart';
 
-/// Pantalla 12: Panel personal del Jugador.
+/// Pantalla 12: Panel personal del Jugador alineado con Stitch.
 /// Estrictamente acotado al jugador vinculado en AuthSession; nunca consulta ni
 /// expone listas o predicciones de otros futbolistas.
 class JugadorDashboardScreen extends StatefulWidget {
@@ -93,6 +94,29 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
     return s.length >= 16 ? s.substring(0, 16).replaceAll('T', ' ') : s;
   }
 
+  String _shortFecha(dynamic fecha) {
+    if (fecha == null) return '—';
+    final s = fecha.toString();
+    return s.length >= 10 ? s.substring(5, 10) : s;
+  }
+
+  List<DslChartPoint> _buildChartPoints() {
+    final pts = <DslChartPoint>[];
+    for (final item in _historial.take(10).toList().reversed) {
+      final dsl = item['dsl_estimado'];
+      if (dsl is num) {
+        pts.add(
+          DslChartPoint(
+            label: _shortFecha(item['fecha']),
+            dsl: dsl.toDouble(),
+            level: FatigueLevel.fromRaw(item['nivel_fatiga']),
+          ),
+        );
+      }
+    }
+    return pts;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -143,6 +167,7 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
     final latestDslText = latestDsl is num
         ? latestDsl.toStringAsFixed(1)
         : (latestDsl?.toString() ?? 'Sin datos');
+    final chartPoints = _buildChartPoints();
 
     return RefreshIndicator(
       onRefresh: _cargarMisDatos,
@@ -161,8 +186,7 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
                     children: [
                       CircleAvatar(
                         radius: 28,
-                        backgroundColor:
-                            AppColors.primaryLime.withValues(alpha: 0.16),
+                        backgroundColor: AppColors.primaryContainer,
                         child: Text(
                           _initials(nombre),
                           style: const TextStyle(
@@ -177,11 +201,19 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            const Text(
+                              'VISTA PERSONAL',
+                              style: TextStyle(
+                                color: AppColors.primaryLime,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
                             Text(
                               nombre,
                               style: Theme.of(context).textTheme.headlineSmall,
                             ),
-                            const SizedBox(height: 2),
                             Text(
                               posicion.isNotEmpty
                                   ? '$posicion · ID $jid'
@@ -213,13 +245,30 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
               ],
               MetricCard(
                 title: 'Mi último estado de fatiga',
-                value: latest != null ? 'DSL $latestDslText' : 'Sin datos',
+                value: latest != null ? '$latestDslText DSL' : 'Sin datos',
                 subtitle: latest != null
                     ? '${_formatoFecha(latest['fecha'])} · ${latest['recomendacion'] ?? ''}'
                     : 'Aún no tienes evaluaciones de fatiga registradas.',
                 icon: Icons.monitor_heart_outlined,
                 accentColor: latestLevel.color,
                 trailing: FatigueIndicator(level: latestLevel),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Tu evolución de carga física',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      DslTrendLineChart(points: chartPoints, height: 110),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
               Row(
@@ -265,7 +314,7 @@ class _JugadorDashboardScreenState extends State<JugadorDashboardScreen> {
                         vertical: AppSpacing.xs,
                       ),
                       title: Text(
-                        'DSL ${item['dsl_estimado'] is num ? (item['dsl_estimado'] as num).toStringAsFixed(1) : (item['dsl_estimado'] ?? '—')}',
+                        '${item['dsl_estimado'] is num ? (item['dsl_estimado'] as num).toStringAsFixed(1) : (item['dsl_estimado'] ?? '—')} DSL',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       subtitle: Text(

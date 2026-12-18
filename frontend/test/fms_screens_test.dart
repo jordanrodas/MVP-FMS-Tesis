@@ -14,8 +14,10 @@ import 'package:frontend/screens/jugadores_screen.dart';
 import 'package:frontend/screens/profesor_dashboard_screen.dart';
 import 'package:frontend/screens/supervivencia_screen.dart';
 import 'package:frontend/services/auth_session.dart';
+import 'package:frontend/services/fatigue_calculations.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/widgets/fatigue_indicator.dart';
+import 'package:frontend/widgets/metric_help_button.dart';
 
 class _FakeHttpClient implements HttpClient {
   _FakeApiHttpOverridesHandler get _handler => handler;
@@ -333,6 +335,242 @@ void main() {
     AuthSession.cerrarSesion();
   });
 
+  group('Cuestionario de fatiga', () {
+    test('calcula los promedios con los minutos reales de cada tramo', () {
+      final values = <String, num>{
+        'segmento_1': 10, 'segmento_2': 15, 'segmento_3': 25,
+        'dist_total_1': 0, 'dist_total_2': 1200, 'dist_total_3': 2250,
+        'correr_alta_vel_1': 0, 'correr_alta_vel_2': 200, 'correr_alta_vel_3': 300,
+        'dist_alta_int_1': 0, 'dist_alta_int_2': 350, 'dist_alta_int_3': 400,
+        'dist_sprint': 120, 'step_balance_l': 53.5,
+      };
+      expect(calculateFatigueMetrics(values), {
+        'dist_por_min_1': 0, 'dist_por_min_2': 80, 'dist_por_min_3': 90,
+        'hsr_por_min': 10, 'hid_por_min': 15, 'dist_sprint_por_min': 2.4,
+        'step_balance_r': 46.5,
+      });
+      values.remove('correr_alta_vel_1');
+      expect(calculateFatigueMetrics(values), isNot(contains('hsr_por_min')));
+      values['segmento_2'] = 0;
+      values['step_balance_l'] = 101;
+      expect(calculateFatigueMetrics(values), {
+        'dist_por_min_1': 0, 'dist_por_min_3': 90,
+      });
+    });
+
+    testWidgets('recalcula al editar, rechaza tiempos y porcentajes inválidos y restablece la demo',
+        (tester) async {
+      Map<String, dynamic>? sent;
+      Future<void> tap(String text) async {
+        final finder = find.text(text);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      Future<void> enter(String key, String text) async {
+        final field = find.byKey(ValueKey(key));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, text);
+        await tester.pump();
+      }
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(_wrap(const FatigaInputScreen()));
+        await tester.pumpAndSettle();
+        await enter('segmento_1', '0');
+        await tap('Siguiente');
+        expect(find.text('La duración debe ser mayor que cero.'), findsOneWidget);
+        await enter('segmento_1', '10');
+        await tap('Siguiente');
+        expect(find.text('Automático'), findsNWidgets(3));
+        expect(find.text('250 m/min'), findsOneWidget);
+        await enter('dist_total_1', '1200');
+        expect(find.text('120 m/min'), findsOneWidget);
+        await tap('Anterior');
+        await enter('segmento_1', '15');
+        await tap('Siguiente');
+        expect(find.text('80 m/min'), findsOneWidget);
+        await tap('Valores de prueba');
+        expect(find.text('166,67 m/min'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tap('Siguiente');
+        await tap('Siguiente');
+        expect(find.text('Automático'), findsNWidgets(4));
+        await enter('step_balance_l', '103');
+        expect(find.text('Pendiente'), findsOneWidget);
+        await tap('Siguiente');
+        expect(find.text('Ingresa un porcentaje entre 0 y 100.'), findsOneWidget);
+        await enter('step_balance_l', '48,9');
+        expect(find.text('51,1 %'), findsOneWidget);
+        await tap('Siguiente');
+        expect(find.text('51,1 %'), findsOneWidget);
+        await tap('Demostración');
+        await tap('Estimar fatiga');
+        expect(sent, hasLength(33));
+        expect(sent!['dist_por_min_1'], 2500 / 15);
+        expect(sent!['step_balance_r'], closeTo(49.8, 1e-9));
+        expect(sent!['dist_sprint_por_min'], 4);
+      }, createHttpClient: (_) => _FakeHttpClient((method, uri, body) {
+        if (uri.path == '/prediccion') {
+          sent = jsonDecode(body) as Map<String, dynamic>;
+          return (statusCode: 200, body: {'dsl_estimado': 152, 'nivel_fatiga': 'Bajo'});
+        }
+        return _defaultApiHandler(method, uri, body);
+      }));
+    });
+
+    testWidgets('las 33 ayudas se abren y se cierran sin cambiar los datos',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Future<void> openHelp(MetricHelpButton button) async {
+        final finder = find.byTooltip('Información: ${button.label}');
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        final size = tester.getSize(finder);
+        expect(size.shortestSide, greaterThanOrEqualTo(48));
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+        final sheet = find.byType(BottomSheet);
+        expect(find.descendant(of: sheet, matching: find.text(button.label)),
+            findsOneWidget);
+        for (final text in [
+          '¿Qué significa?', button.help.meaning,
+          '¿Cómo se obtiene?', button.help.source,
+          'Ejemplo', button.help.example,
+        ]) {
+          expect(text.trim(), isNotEmpty);
+          expect(find.descendant(of: sheet, matching: find.text(text)), findsOneWidget);
+        }
+        await tester.ensureVisible(find.text(button.help.example));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Cerrar información'));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(_wrap(const FatigaInputScreen()));
+        await tester.pumpAndSettle();
+        final labels = <String>{};
+        final icons = find.byType(MetricHelpButton);
+        for (final count in [9, 14, 4, 6]) {
+          expect(icons, findsNWidgets(count));
+          final buttons = tester.widgetList<MetricHelpButton>(icons).toList();
+          for (final button in buttons) {
+            expect(labels.add(button.label), isTrue);
+            await openHelp(button);
+          }
+          if (count == 9) {
+            final values = tester.widgetList<SwitchListTile>(find.byType(SwitchListTile));
+            expect(values.map((s) => s.value), [true, false, true]);
+          }
+          await tester.tap(find.text('Siguiente'));
+          await tester.pumpAndSettle();
+        }
+        expect(labels, hasLength(33));
+        expect(icons, findsNWidgets(33));
+        final review = tester.widgetList<MetricHelpButton>(icons);
+        expect(review.map((button) => button.label), unorderedEquals(labels));
+        await openHelp(review.last);
+      }, createHttpClient: (_) => _FakeHttpClient(_defaultApiHandler));
+    });
+
+    for (final size in [const Size(360, 800), const Size(1024, 768)]) {
+      testWidgets('muestra nombres claros y conserva los 33 datos en $size',
+          (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        Map<String, dynamic>? sent;
+
+        Future<void> tap(Finder finder) async {
+          await tester.ensureVisible(finder);
+          await tester.pumpAndSettle();
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        Future<void> next() => tap(find.text('Siguiente'));
+        void checkLabels() {
+          expect(find.textContaining(RegExp(r'\w+_\w+|HSR|HID|/prediccion')),
+              findsNothing);
+        }
+
+        await HttpOverrides.runZoned(() async {
+          await tester.pumpWidget(_wrap(const FatigaInputScreen()));
+          await tester.pumpAndSettle();
+          expect(find.byType(SwitchListTile), findsNWidgets(3));
+          checkLabels();
+          await tap(find.text('¿Fue un entrenamiento?'));
+          await next();
+          checkLabels();
+          expect(find.text('Distancia Total Recorrida'), findsNWidgets(3));
+          for (var n = 1; n <= 3; n++) {
+            expect(find.text('Tramo $n'), findsOneWidget);
+          }
+          final distance = find.byKey(const ValueKey('dist_total_2'));
+          await tester.ensureVisible(distance);
+          await tester.enterText(distance, '');
+          await next();
+          expect(find.text('Falta completar este dato.'), findsOneWidget);
+          expect(find.text('Pendiente'), findsOneWidget);
+          await tester.enterText(distance, '1850,5');
+          await tap(find.byTooltip('Información: Distancia Total Recorrida (tramo 2)'));
+          expect(find.textContaining('1200 m'), findsOneWidget);
+          await tap(find.byTooltip('Cerrar información'));
+          expect(find.text('1850,5'), findsOneWidget);
+          await next();
+          expect(find.text('Número de aceleraciones'), findsOneWidget);
+          checkLabels();
+          await next();
+          expect(find.text('Metros a alta velocidad por minuto'), findsOneWidget);
+          expect(find.text('Metros a alta intensidad por minuto'), findsOneWidget);
+          checkLabels();
+          await next();
+          expect(find.text('1850,5 m'), findsOneWidget);
+          expect(find.text('123,37 m/min'), findsOneWidget);
+          expect(find.text('Distancia Total Recorrida'), findsNWidgets(3));
+          checkLabels();
+          await tap(find.byTooltip('Editar: Distancias y velocidades'));
+          expect(find.text('1850,5'), findsOneWidget);
+          await next();
+          await next();
+          await next();
+          await tap(find.text('Estimar fatiga'));
+          expect(sent, hasLength(33));
+          expect(sent!['tipo_f11'], 1);
+          expect(sent!['tipo_fsala'], 0);
+          expect(sent!['tipo_entreno'], 0);
+          expect(sent!['dist_total_2'], 1850.5);
+          expect(sent!['dist_por_min_1'], 2500 / 15);
+          expect(sent!['dist_por_min_2'], 1850.5 / 15);
+          expect(sent!['dist_por_min_3'], 2000 / 15);
+          expect(sent!['hsr_por_min'], 1050 / 45);
+          expect(sent!['hid_por_min'], 1650 / 45);
+          expect(sent!['dist_sprint_por_min'], 180 / 45);
+          expect(sent!['step_balance_r'], closeTo(49.8, 1e-9));
+        }, createHttpClient: (_) => _FakeHttpClient((method, uri, body) {
+          if (uri.path == '/prediccion' && method == 'POST') {
+            sent = jsonDecode(body) as Map<String, dynamic>;
+            return (statusCode: 200, body: {'dsl_estimado': 152, 'nivel_fatiga': 'Bajo'});
+          }
+          return _defaultApiHandler(method, uri, body);
+        }));
+      });
+    }
+  });
+
   group('FatigaResultadoScreen (07A/07B/07C + Sin datos)', () {
     testWidgets('muestra variante Bajo (ejemplo prueba 152)', (tester) async {
       await tester.pumpWidget(
@@ -587,7 +825,13 @@ void main() {
 
         await tester.pumpWidget(_wrap(const FatigaInputScreen()));
         await tester.pumpAndSettle();
-        expect(find.text('33 variables agrupadas por dimensión'), findsOneWidget);
+        expect(find.text('Datos de la sesión'), findsOneWidget);
+        expect(find.text('Paso 1 de 5 · Sesión'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('Siguiente'));
+        await tester.pumpAndSettle();
+        expect(find.text('Paso 2 de 5 · Distancias y velocidades'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }, createHttpClient: (_) => _FakeHttpClient(_defaultApiHandler));
     });

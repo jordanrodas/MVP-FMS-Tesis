@@ -89,7 +89,7 @@ class ApiService {
 
   static Future<List<Map<String, dynamic>>> obtenerHistorialFatiga() async {
     final uri = Uri.parse('$_base/fatiga-predicciones');
-    final response = await http.get(uri);
+    final response = await http.get(uri, headers: _headers());
     if (response.statusCode == 200) {
       final List<dynamic> lista = jsonDecode(response.body);
       return lista.cast<Map<String, dynamic>>();
@@ -221,7 +221,7 @@ class ApiService {
     int jugadorId,
   ) async {
     final uri = Uri.parse('$_base/fatiga-predicciones/$jugadorId');
-    final response = await http.get(uri);
+    final response = await http.get(uri, headers: _headers());
     if (response.statusCode == 200) {
       final List<dynamic> lista = jsonDecode(response.body);
       return lista.cast<Map<String, dynamic>>();

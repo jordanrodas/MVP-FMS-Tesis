@@ -3,6 +3,7 @@ import '../services/api_service.dart';
 import '../services/auth_session.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/dsl_charts.dart';
 import '../widgets/fatigue_indicator.dart';
 import '../widgets/fms_app_bar.dart';
 import '../widgets/responsive_layout.dart';
@@ -90,12 +91,38 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
     return text;
   }
 
+  String _shortFecha(dynamic fecha) {
+    if (fecha == null) return '—';
+    final text = fecha.toString();
+    if (text.length >= 10) {
+      return text.substring(5, 10);
+    }
+    return text;
+  }
+
   List<Map<String, dynamic>> get _filtrados {
     if (_filtroNivel == 'todos') return _registros;
     return _registros.where((p) {
       final lvl = FatigueLevel.fromRaw(p['nivel_fatiga']);
       return lvl.label.toLowerCase() == _filtroNivel;
     }).toList();
+  }
+
+  List<DslChartPoint> _buildChartPoints(List<Map<String, dynamic>> items) {
+    final valid = <DslChartPoint>[];
+    for (final p in items.take(12).toList().reversed) {
+      final dsl = p['dsl_estimado'];
+      if (dsl is num) {
+        valid.add(
+          DslChartPoint(
+            label: _shortFecha(p['fecha']),
+            dsl: dsl.toDouble(),
+            level: FatigueLevel.fromRaw(p['nivel_fatiga']),
+          ),
+        );
+      }
+    }
+    return valid;
   }
 
   @override
@@ -161,6 +188,13 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
         )
         .length;
 
+    final chartPoints = _buildChartPoints(items);
+    final maxDsl = chartPoints.isEmpty
+        ? null
+        : chartPoints
+            .map((p) => p.dsl)
+            .reduce((a, b) => a > b ? a : b);
+
     return RefreshIndicator(
       onRefresh: _cargarHistorial,
       color: AppColors.primaryLime,
@@ -172,11 +206,13 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
           itemCount: items.length + 2,
           itemBuilder: (context, index) {
             if (index == 0) {
-              return _buildSummaryAndFilters(
+              return _buildSummaryAndChart(
                 context,
                 bajoCount: bajoCount,
                 moderadoCount: moderadoCount,
                 altoCount: altoCount,
+                chartPoints: chartPoints,
+                maxDsl: maxDsl,
               );
             }
             if (index == 1) {
@@ -204,11 +240,13 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
     );
   }
 
-  Widget _buildSummaryAndFilters(
+  Widget _buildSummaryAndChart(
     BuildContext context, {
     required int bajoCount,
     required int moderadoCount,
     required int altoCount,
+    required List<DslChartPoint> chartPoints,
+    required double? maxDsl,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -266,6 +304,39 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
             ],
           ),
         ),
+        const SizedBox(height: AppSpacing.sm),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Evolución de DSL estimado',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    Text(
+                      maxDsl != null
+                          ? 'Máx: ${maxDsl.toStringAsFixed(0)}'
+                          : 'Máx: —',
+                      style: const TextStyle(
+                        color: AppColors.primaryLime,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                DslTrendLineChart(points: chartPoints),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -281,6 +352,14 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
         p['jugador_nombre']?.toString() ?? 'Jugador ID ${p['jugador_id'] ?? '—'}';
 
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        side: BorderSide(
+          color: level == FatigueLevel.high
+              ? AppColors.fatigueHigh.withValues(alpha: 0.45)
+              : AppColors.border,
+        ),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
         onTap: () {
@@ -327,7 +406,7 @@ class _FatigaHistorialScreenState extends State<FatigaHistorialScreen> {
               Row(
                 children: [
                   Text(
-                    'DSL: $dslText',
+                    '$dslText DSL',
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                           color: level.color,
                         ),

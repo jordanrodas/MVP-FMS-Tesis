@@ -49,7 +49,7 @@ MODEL_PATH = os.path.join(BASE, "models", "modelo_rf.pkl")
 PREPROC_PATH = os.path.join(BASE, "models", "preprocessor.pkl")
 METRICS_PATH = os.path.join(BASE, "models", "metricas.json")
 CONFUSION_PATH = os.path.join(BASE, "models", "confusion_matrix.png")
-MLFLOW_ROOT = Path("C:/mvp_tesis_mlflow")
+MLFLOW_ROOT = Path(os.getenv("FMS_MLFLOW_DIR", Path(BASE) / "mlruns")).resolve()
 MLFLOW_ROOT.mkdir(parents=True, exist_ok=True)
 
 MLFLOW_DB = MLFLOW_ROOT / "mlflow.db"

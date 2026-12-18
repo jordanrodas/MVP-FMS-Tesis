@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
+import '../widgets/dsl_charts.dart';
 import '../widgets/fatigue_indicator.dart';
 import '../widgets/fms_app_bar.dart';
 import '../widgets/metric_card.dart';
 import '../widgets/responsive_layout.dart';
 
 /// Pantalla unificada para los tres niveles devueltos por el servidor
-/// (07A Bajo, 07B Moderado, 07C Alto) más el estado "Sin datos".
+/// (07A Bajo, 07B Moderado, 07C Alto) más el estado "Sin datos", con el medidor
+/// semicircular de Stitch.
 class FatigaResultadoScreen extends StatelessWidget {
   const FatigaResultadoScreen({
     super.key,
@@ -61,6 +63,12 @@ class FatigaResultadoView extends StatelessWidget {
   final Map<String, dynamic> resultado;
   final String? jugadorNombre;
 
+  double? _parseDslNum(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw.toString());
+  }
+
   String _formatDsl(dynamic raw) {
     if (raw == null) return 'Sin datos';
     if (raw is num) return raw.toStringAsFixed(2);
@@ -88,10 +96,22 @@ class FatigaResultadoView extends StatelessWidget {
     }
   }
 
+  String _initials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final level = FatigueLevel.fromRaw(resultado['nivel_fatiga']);
+    final dslNum = _parseDslNum(resultado['dsl_estimado']);
     final dslText = _formatDsl(resultado['dsl_estimado']);
     final recomendacion = _formatText(
       resultado['recomendacion'],
@@ -105,83 +125,96 @@ class FatigaResultadoView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (effectiveJugador != null && effectiveJugador.trim().isNotEmpty) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: level.containerColor,
+                    child: Text(
+                      _initials(effectiveJugador),
+                      style: TextStyle(
+                        color: level.onContainerColor,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          effectiveJugador,
+                          style: textTheme.titleMedium,
+                        ),
+                        if (fecha != null && fecha.trim().isNotEmpty)
+                          Text(
+                            'Sesión: ${fecha.length >= 16 ? fecha.substring(0, 16).replaceAll('T', ' ') : fecha}',
+                            style: textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  FatigueIndicator(level: level, compact: true),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         Card(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
             side: BorderSide(
-              color: level.color.withValues(alpha: 0.65),
+              color: level.color.withValues(alpha: 0.55),
               width: 1.5,
             ),
           ),
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.lg),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Puntuación DSL estimada',
-                            style: textTheme.labelMedium,
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            dslText,
-                            style: textTheme.displaySmall?.copyWith(
-                              color: level == FatigueLevel.unknown
-                                  ? AppColors.textSecondary
-                                  : level.color,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Puntuación de carga dinámica de sesión (DSL, no es porcentaje)',
-                            style: textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    FatigueIndicator(level: level),
-                  ],
+                Text(
+                  'DSL ESTIMADO (DYNAMIC STRESS LOAD)',
+                  style: textTheme.labelMedium?.copyWith(letterSpacing: 0.8),
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: AppSpacing.md),
-                const Divider(),
+                const SizedBox(height: AppSpacing.sm),
+                DslSemiCircleGauge(
+                  dslValue: dslNum,
+                  level: level,
+                  dslDisplay: dslText,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                FatigueIndicator(level: level),
                 const SizedBox(height: AppSpacing.md),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(level.icon, color: level.color, size: 20),
+                    Icon(level.icon, color: level.color, size: 18),
                     const SizedBox(width: AppSpacing.xs),
-                    Expanded(
+                    Flexible(
                       child: Text(
                         _statusHeadline(level),
                         style: textTheme.titleMedium?.copyWith(
                           color: level.color,
                         ),
+                        textAlign: TextAlign.center,
                       ),
                     ),
                   ],
                 ),
-                if (effectiveJugador != null &&
-                    effectiveJugador.trim().isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    'Jugador: $effectiveJugador',
-                    style: textTheme.bodyMedium,
-                  ),
-                ],
-                if (fecha != null && fecha.trim().isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    'Fecha de registro: ${fecha.length >= 16 ? fecha.substring(0, 16).replaceAll('T', ' ') : fecha}',
-                    style: textTheme.bodySmall,
-                  ),
-                ],
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  'Puntuación de carga dinámica de sesión (no representa porcentaje).',
+                  style: textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
               ],
             ),
           ),
@@ -200,6 +233,12 @@ class FatigaResultadoView extends StatelessWidget {
           icon: Icons.memory_rounded,
           accentColor: AppColors.infoBlue,
           subtitle: 'Nivel asignado directamente por el modelo del servidor',
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          'Esta predicción es una herramienta de apoyo y no sustituye el criterio profesional del entrenador ni del cuerpo médico.',
+          style: textTheme.bodySmall,
+          textAlign: TextAlign.center,
         ),
       ],
     );

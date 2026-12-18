@@ -16,11 +16,13 @@ class JugadoresScreen extends StatefulWidget {
     this.embedded = false,
     this.onSelectJugador,
     this.selectedJugadorId,
+    this.initialFatigueFilter,
   });
 
   final bool embedded;
   final ValueChanged<Map<String, dynamic>>? onSelectJugador;
   final int? selectedJugadorId;
+  final FatigueLevel? initialFatigueFilter;
 
   @override
   State<JugadoresScreen> createState() => _JugadoresScreenState();
@@ -33,11 +35,21 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
   bool _loading = true;
   String? _error;
   String _filtroEstado = 'todos';
+  FatigueLevel? _filtroFatiga;
 
   @override
   void initState() {
     super.initState();
+    _filtroFatiga = widget.initialFatigueFilter;
     _cargarJugadores();
+  }
+
+  @override
+  void didUpdateWidget(covariant JugadoresScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFatigueFilter != widget.initialFatigueFilter) {
+      _filtroFatiga = widget.initialFatigueFilter;
+    }
   }
 
   @override
@@ -55,8 +67,6 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
       final raw = await ApiService.listarJugadores();
       final jugadores = raw.cast<Map<String, dynamic>>();
 
-      // Intenta enriquecer la tarjeta con el último nivel conocido sin bloquear
-      // la vista si el historial no estuviera disponible.
       final niveles = <int, FatigueLevel>{};
       try {
         final historial = await ApiService.obtenerHistorialFatiga();
@@ -143,6 +153,12 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
       final activo = j['activo'] == 1 || j['activo'] == true;
       if (_filtroEstado == 'activos' && !activo) return false;
       if (_filtroEstado == 'inactivos' && activo) return false;
+      if (_filtroFatiga != null) {
+        final id = j['id'] as int?;
+        final lvl = (id != null ? _ultimosNiveles[id] : null) ??
+            FatigueLevel.unknown;
+        if (lvl != _filtroFatiga) return false;
+      }
       if (q.isEmpty) return true;
       final nombre = (j['nombre']?.toString() ?? '').toLowerCase();
       final pos = (j['posicion']?.toString() ?? '').toLowerCase();
@@ -160,7 +176,7 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _navegarACrear,
         icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('Nuevo jugador'),
+        label: const Text('Agregar'),
       ),
       body: body,
     );
@@ -223,7 +239,7 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
                           child: ElevatedButton.icon(
                             onPressed: _navegarACrear,
                             icon: const Icon(Icons.person_add_alt_1_rounded),
-                            label: const Text('Nuevo'),
+                            label: const Text('Agregar'),
                           ),
                         ),
                       ],
@@ -249,6 +265,24 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
                               },
                             ),
                           ),
+                        const SizedBox(width: 4),
+                        for (final lvl in const [
+                          FatigueLevel.high,
+                          FatigueLevel.moderate,
+                          FatigueLevel.low,
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: AppSpacing.xs),
+                            child: FilterChip(
+                              label: Text(lvl.label),
+                              selected: _filtroFatiga == lvl,
+                              onSelected: (selected) {
+                                setState(() {
+                                  _filtroFatiga = selected ? lvl : null;
+                                });
+                              },
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -269,11 +303,21 @@ class _JugadoresScreenState extends State<JugadoresScreen> {
                       ),
                     )
                   : filtrados.isEmpty
-                      ? const FmsEmptyView(
+                      ? FmsEmptyView(
                           icon: Icons.search_off_rounded,
                           title: 'Sin coincidencias',
                           description:
-                              'Prueba con otro nombre o cambia el filtro de estado.',
+                              'Prueba con otro nombre o limpia los filtros.',
+                          action: OutlinedButton(
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {
+                                _filtroEstado = 'todos';
+                                _filtroFatiga = null;
+                              });
+                            },
+                            child: const Text('Limpiar filtros'),
+                          ),
                         )
                       : ListView.builder(
                           padding: const EdgeInsets.fromLTRB(

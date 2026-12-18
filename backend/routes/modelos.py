@@ -4,7 +4,7 @@ modelos.py
 Blueprint con los endpoints de Machine Learning:
 
 Fase 4 (principal):
-- POST /entrenar-modelo  -> entrena RandomForestRegressor con DSL
+- POST /entrenar-modelo  -> compara y entrena los regresores de DSL
 - POST /prediccion       -> estima DSL / nivel de fatiga
 - GET  /modelo-info      -> metricas y umbrales del modelo de fatiga
 
@@ -14,29 +14,37 @@ Legacy (lesion, no usar para nuevos desarrollos):
 - GET  /modelo-legacy-info     -> metricas del modelo de lesion
 """
 
-from flask import Blueprint, jsonify, request
+import os
+from threading import Lock
+from flask import Blueprint, current_app, jsonify, request
 
-from ml.training.entrenar_modelo import entrenar as entrenar_legacy
+from ml.fatiga import PREDETERMINADO
+from security.auth_guard import roles_required
 from services.modelo_service import (
     predecir_riesgo, obtener_info_modelo, recargar_modelo,
-    predecir_fatiga, recargar_modelo_fatiga, obtener_info_modelo_fatiga
+    predecir_fatiga, recargar_modelo_fatiga, obtener_info_modelo_fatiga, listar_modelos
 )
 from services.prediccion_service import crear_prediccion, crear_prediccion_fatiga
 
 modelos_bp = Blueprint("modelos", __name__)
+entrenamiento = Lock()
 
 
 # ── ENDPOINTS LEGACY — LESION (mantenidos por compatibilidad) ──
 
 @modelos_bp.route("/entrenar-modelo-legacy", methods=["POST"])
-def entrenar_modelo_legacy():
+@roles_required("admin")
+def entrenar_modelo_legacy(usuario):
     """
     POST /entrenar-modelo-legacy
     ----------------------------
     [LEGACY] Entrena RandomForestClassifier con Injury_Next_Season.
     Usar /entrenar-modelo en su lugar para el modelo de fatiga.
     """
+    if os.getenv("FMS_ALLOW_TRAINING") != "1":
+        return jsonify(error="Entrenamiento web desactivado"), 403
     try:
+        from ml.training.entrenar_modelo import entrenar as entrenar_legacy
         resultado = entrenar_legacy()
         recargar_modelo()
         return jsonify({
@@ -44,14 +52,14 @@ def entrenar_modelo_legacy():
             "dataset": "University Football Injury Prediction Dataset",
             **resultado
         })
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": str(e), "traceback": traceback.format_exc()}), 500
+    except Exception:
+        current_app.logger.exception("Fallo en entrenamiento legacy")
+        return jsonify(error="No se pudo entrenar el modelo legacy"), 500
 
 
 @modelos_bp.route("/prediccion-legacy", methods=["POST"])
-def prediccion_legacy():
+@roles_required("admin", "profesor")
+def prediccion_legacy(usuario):
     """
     POST /prediccion-legacy
     -----------------------
@@ -80,7 +88,8 @@ def prediccion_legacy():
 
 
 @modelos_bp.route("/modelo-legacy-info", methods=["GET"])
-def info_modelo_legacy():
+@roles_required("admin", "profesor")
+def info_modelo_legacy(usuario):
     """
     GET /modelo-legacy-info
     -----------------------
@@ -96,125 +105,78 @@ def info_modelo_legacy():
 
 # ── ENDPOINTS PRINCIPALES — FATIGA (Fase 4) ─────────────
 
-@modelos_bp.route("/entrenar-modelo", methods=["POST"])
-def entrenar_modelo():
-    """
-    POST /entrenar-modelo
-    ---------------------
-    Entrena RandomForestRegressor para estimar DSL (Dynamic Stress Load)
-    como score de fatiga/carga de sesion.
-
-    Dataset: football_fatigue_dsl.csv
-    Target:  DSL
-
-    Respuesta:
-    {
-        "modelo_version": "fatigue_rf_v1",
-        "mae": 25.13,
-        "rmse": 40.30,
-        "r2": 0.9204,
-        "umbral_bajo": 184.0,
-        "umbral_alto": 258.0,
-        "total_registros": 174
-    }
-    """
+@modelos_bp.post("/entrenar-modelo")
+@roles_required("admin")
+def entrenar_modelo(usuario):
+    if os.getenv("FMS_ALLOW_TRAINING") != "1":
+        return jsonify(error="El entrenamiento web esta desactivado. Usa la consola del servidor."), 403
+    if not entrenamiento.acquire(blocking=False):
+        return jsonify(error="Ya hay un entrenamiento en curso."), 409
     try:
         from ml.training.entrenar_modelo_fatiga import entrenar_fatiga
-        resultado = entrenar_fatiga()
+        entrenar_fatiga()
         recargar_modelo_fatiga()
-        return jsonify({
-            "mensaje": "Modelo de fatiga entrenado correctamente",
-            **resultado
-        })
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"error": str(e)}), 500
-
-
-@modelos_bp.route("/prediccion", methods=["POST"])
-def prediccion():
-    """
-    POST /prediccion
-    ----------------
-    Predice el DSL (Dynamic Stress Load) de un jugador a partir de
-    metricas fisicas de la sesion.
-
-    Entrada: JSON con las mismas columnas del dataset (sin DSL ni ID).
-    Las columnas se normalizan automaticamente.
-
-    Salida:
-    {
-        "dsl_estimado": 72.5,
-        "nivel_fatiga": "alto",
-        "recomendacion": "...",
-        "modelo_version": "fatigue_rf_v1"
-    }
-    """
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "No se recibio JSON"}), 400
-    try:
-        metricas = obtener_info_modelo_fatiga()
-        feature_cols = metricas["columnas_features"]
-        features_filtradas = {}
-        for key, val in data.items():
-            key_norm = key.strip().lower().replace(" ", "_").replace("-", "_")
-            if key_norm in feature_cols:
-                features_filtradas[key_norm] = val
-            elif key in feature_cols:
-                features_filtradas[key] = val
-            else:
-                match = None
-                for col in feature_cols:
-                    if col.replace("_", "") == key_norm.replace("_", ""):
-                        match = col
-                        break
-                if match:
-                    features_filtradas[match] = val
-        faltantes = [c for c in feature_cols if c not in features_filtradas]
-        if faltantes:
-            return jsonify({
-                "error": f"Faltan columnas requeridas: {faltantes}",
-                "columnas_esperadas": feature_cols,
-                "columnas_recibidas": list(data.keys()),
-            }), 400
-        resultado = predecir_fatiga(features_filtradas)
-        if "jugador_id" in data:
-            crear_prediccion_fatiga({
-                "jugador_id": data["jugador_id"],
-                "dsl_estimado": resultado["dsl_estimado"],
-                "nivel_fatiga": resultado["nivel_fatiga"],
-                "recomendacion": resultado["recomendacion"],
-                "modelo_version": resultado["modelo_version"],
-            })
-        return jsonify(resultado)
-    except FileNotFoundError as e:
-        return jsonify({"error": str(e)}), 404
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@modelos_bp.route("/modelo-info", methods=["GET"])
-def info_modelo():
-    """
-    GET /modelo-info
-    ----------------
-    Devuelve las metricas del modelo de fatiga entrenado.
-
-    Respuesta:
-    {
-        "modelo": "RandomForestRegressor",
-        "modelo_version": "fatigue_rf_v1",
-        "metricas": { "mae": 25.13, "rmse": 40.30, "r2": 0.92 },
-        "umbrales_fatiga": { "bajo_max": 184, "moderado_max": 258 },
-        ...
-    }
-    """
-    try:
         info = obtener_info_modelo_fatiga()
-        return jsonify(info)
-    except FileNotFoundError as e:
-        return jsonify({"error": str(e)}), 404
+        return jsonify({
+            "mensaje": "Modelos de carga entrenados correctamente",
+            "modelo_version": info["modelo_version"],
+            "total_registros": info["total_registros"],
+            "columnas_requeridas": info["columnas_features"],
+            "umbral_bajo": info["umbrales_fatiga"]["bajo_max"],
+            "umbral_alto": info["umbrales_fatiga"]["moderado_max"],
+            **info["metricas"], **listar_modelos(),
+        })
+    except FileNotFoundError:
+        return jsonify(error="Falta el CSV o el directorio de modelos."), 404
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception:
+        current_app.logger.exception("Error de entrenamiento")
+        return jsonify(error="No se pudieron entrenar los modelos."), 500
+    finally:
+        entrenamiento.release()
+
+
+@modelos_bp.get("/modelos")
+@roles_required("admin", "profesor")
+def catalogo(usuario):
+    return jsonify(listar_modelos())
+
+
+@modelos_bp.get("/modelo-info")
+@roles_required("admin", "profesor")
+def info_modelo(usuario):
+    try:
+        return jsonify(obtener_info_modelo_fatiga(request.args.get("modelo", PREDETERMINADO)))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except FileNotFoundError as exc:
+        return jsonify(error=str(exc)), 503
+
+
+@modelos_bp.post("/prediccion")
+@roles_required("admin", "profesor")
+def prediccion(usuario):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify(error="Se requiere un objeto JSON."), 400
+    nombre = data.get("modelo", PREDETERMINADO)
+    try:
+        columnas = obtener_info_modelo_fatiga(nombre)["columnas_features"]
+        def normalizar(clave):
+            return clave.strip().lower().replace(" ", "").replace("-", "").replace("_", "")
+
+        aliases = {normalizar(col): col for col in columnas}
+        variables = {aliases[normalizar(k)]: v for k, v in data.items() if normalizar(k) in aliases}
+        faltantes = [col for col in columnas if col not in variables]
+        if faltantes:
+            return jsonify(error=f"Faltan columnas requeridas: {faltantes}",
+                           columnas_esperadas=columnas, columnas_recibidas=list(data)), 400
+        resultado = predecir_fatiga(variables, nombre)
+        if "jugador_id" in data:
+            crear_prediccion_fatiga({"jugador_id": data["jugador_id"], **resultado})
+        return jsonify(resultado)
+    except FileNotFoundError as exc:
+        return jsonify(error=str(exc)), 503
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400

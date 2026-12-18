@@ -27,7 +27,6 @@ import pandas as pd
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASET_PATH = os.path.join(BASE, "datasets", "football_fatigue_dsl.csv")
 REPORTS_DIR = os.path.join(BASE, "datasets", "reports")
-os.makedirs(REPORTS_DIR, exist_ok=True)
 
 TARGET = "DSL"
 
@@ -165,12 +164,8 @@ def _detectar_temporal(df):
     return candidatos
 
 
-def preprocesar(ruta=None, output_dir=None):
-    if ruta is None:
-        ruta = DATASET_PATH
-    if output_dir is None:
-        output_dir = REPORTS_DIR
-    os.makedirs(output_dir, exist_ok=True)
+def cargar_datos(ruta):
+    """Conservar el ID hasta preparar las particiones, nunca como predictor."""
     print(f"[PREPROC] Cargando dataset: {ruta}")
     try:
         df = pd.read_csv(ruta, encoding="utf-8")
@@ -178,7 +173,13 @@ def preprocesar(ruta=None, output_dir=None):
         df = pd.read_csv(ruta, encoding="latin-1")
     print(f"[PREPROC] Shape original: {df.shape}")
     print(f"[PREPROC] Columnas originales: {list(df.columns)}")
-    df_clean = _normalizar_columnas(df)
+    return _normalizar_columnas(df)
+
+
+def preprocesar(ruta=None, output_dir=None):
+    output_dir = output_dir or REPORTS_DIR
+    os.makedirs(output_dir, exist_ok=True)
+    df_clean = cargar_datos(ruta or DATASET_PATH)
     target_col = "dsl"
     if target_col not in df_clean.columns:
         print(f"[ERROR] No se encontro columna objetivo '{target_col}' en el dataset.")

@@ -27,7 +27,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASET_PATH = os.path.join(BASE, "datasets", "university_football_injury_prediction_data.csv")
 MODEL_PATH = os.path.join(BASE, "models", "modelo_rf.pkl")
 METRICS_PATH = os.path.join(BASE, "models", "metricas.json")
-MLFLOW_ROOT = Path("C:/mvp_tesis_mlflow")
+MLFLOW_ROOT = Path(os.getenv("FMS_MLFLOW_DIR", Path(BASE) / "mlruns")).resolve()
 MLFLOW_DB = MLFLOW_ROOT / "mlflow.db"
 
 MLFLOW_TRACKING_URI = f"sqlite:///{MLFLOW_DB.as_posix()}"

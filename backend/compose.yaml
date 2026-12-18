@@ -1,0 +1,18 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      PORT: "5000"
+      FMS_HOST: "0.0.0.0"
+      FMS_DB_PATH: /data/database.db
+      FMS_ALLOW_TRAINING: "0"
+      FMS_MODEL_BUNDLE: /artifacts/fatiga.joblib
+    volumes:
+      - fms_data:/data
+      - ./ml/models:/artifacts:ro
+    restart: unless-stopped
+volumes:
+  fms_data:
